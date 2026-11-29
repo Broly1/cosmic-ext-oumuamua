@@ -327,11 +327,7 @@ impl Grid {
         } else {
             Vec::new()
         };
-        if new_ids != self.new_ids {
-            self.new_ids = new_ids;
-            // the chips with a dot got wider
-            self.chips_w = self.measure_chips();
-        }
+        self.new_ids = new_ids;
         let size = config
             .font_size
             .clamp(crate::config::MIN_FONT_SIZE, crate::config::MAX_FONT_SIZE);
@@ -440,14 +436,7 @@ impl Grid {
             .categories
             .iter()
             // +2: rounding room so the last chip never clips
-            .map(|&c| {
-                let dot = if self.category_has_new(c) {
-                    NEW_DOT_GAP + NEW_DOT
-                } else {
-                    0.0
-                };
-                text_width(&c.label(), self.sz(CHIP_TEXT)) + dot + 2.0 * CHIP_PAD + 2.0
-            })
+            .map(|c| text_width(&c.label(), self.sz(CHIP_TEXT)) + 2.0 * CHIP_PAD + 2.0)
             .sum();
         // room for the back arrow on both sides, so the centered chips
         // never run under it
@@ -991,14 +980,19 @@ impl Grid {
             .iter()
             .map(|&c| {
                 let label = text(c.label()).size(self.sz(CHIP_TEXT));
-                // a newly installed app went to this category
-                let content: Element<'_, Msg> = if self.category_has_new(c) {
-                    row![new_dot(), label]
-                        .spacing(NEW_DOT_GAP)
-                        .align_y(Alignment::Center)
-                        .into()
+                // A newly installed app went to this category: a dot before
+                // the name, in the chip's own padding, so the chip is as
+                // wide as without it and the grid never grows.
+                let (content, pad): (Element<'_, Msg>, f32) = if self.category_has_new(c) {
+                    (
+                        row![new_dot(), label]
+                            .spacing(NEW_DOT_GAP)
+                            .align_y(Alignment::Center)
+                            .into(),
+                        CHIP_PAD - (NEW_DOT + NEW_DOT_GAP) / 2.0,
+                    )
                 } else {
-                    label.into()
+                    (label.into(), CHIP_PAD)
                 };
                 button::custom(content)
                     .class(if self.category == Some(c) {
@@ -1006,7 +1000,7 @@ impl Grid {
                     } else {
                         theme::Button::Standard
                     })
-                    .padding([4.0, CHIP_PAD])
+                    .padding([4.0, pad])
                     .on_press(Msg::Category(c))
                     .into()
             })
@@ -1383,14 +1377,22 @@ impl Grid {
         let label: Element<'_, Msg> = if self.is_new(app) {
             // A newly installed app: a dot just left of the name's first
             // line, drawn over the free space there so the name stays
-            // exactly where it is. A name filling the line gets the dot in
-            // the margin beside it.
-            let first_line = first_line_width(name, self.sz(LABEL_TEXT), label_w);
+            // exactly where it is. Only a name filling the whole line is
+            // made narrower (on both sides, so it stays centred), to leave
+            // the dot room instead of covering the first letter.
+            let size = self.sz(LABEL_TEXT);
+            let need = NEW_DOT_GAP + NEW_DOT - LABEL_MARGIN;
+            let mut width = label_w;
+            let mut first_line = first_line_width(name, size, width);
+            if (label_w - first_line) / 2.0 < need {
+                width = (label_w - 2.0 * need).max(1.0);
+                first_line = first_line_width(name, size, width);
+            }
             let left =
                 (LABEL_MARGIN + (label_w - first_line) / 2.0 - NEW_DOT_GAP - NEW_DOT).max(0.0);
-            let top = ((self.sz(LABEL_TEXT) * 1.3 - NEW_DOT) / 2.0).max(0.0);
+            let top = ((size * 1.3 - NEW_DOT) / 2.0).max(0.0);
             cosmic::iced::widget::stack![
-                container(label.width(Length::Fixed(label_w)))
+                container(label.width(Length::Fixed(width)))
                     .center_x(Length::Fixed(label_w + 2.0 * LABEL_MARGIN)),
                 container(new_dot()).padding(Padding {
                     top,
