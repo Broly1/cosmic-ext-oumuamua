@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Installed applications: loading, searching and launching.
 
-use std::sync::{Arc, OnceLock};
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use cosmic_launch::gpu;
 
@@ -156,7 +157,7 @@ pub struct App {
 
 impl App {
     fn new(entry: DesktopEntryData) -> Self {
-        let icon = entry.icon.as_cosmic_icon();
+        let icon = app_icon(&entry.icon);
         let category = Category::from_freedesktop(&entry.categories);
         let name_lc = entry.name.to_lowercase();
         let extra_lc = format!("{} {}", entry.id, entry.categories.join(" ")).to_lowercase();
@@ -238,6 +239,29 @@ impl App {
 fn is_subsequence(needle: &str, hay: &str) -> bool {
     let mut it = hay.chars();
     needle.chars().all(|c| it.any(|h| h == c))
+}
+
+/// App icons already looked up, by icon theme and icon name or path. The
+/// apps are read again on every open, but looking their icons up in the
+/// theme took about 50 ms on a slow PC each time, and a new handle makes the
+/// renderer draw the icon again. Keyed by theme so a theme change finds the
+/// new icons.
+static ICONS: LazyLock<Mutex<HashMap<String, icon::Handle>>> = LazyLock::new(Mutex::default);
+
+fn app_icon(source: &cosmic::desktop::fde::IconSource) -> icon::Handle {
+    use cosmic::desktop::fde::IconSource;
+    let theme = cosmic::icon_theme::default();
+    let key = match source {
+        IconSource::Name(name) => format!("{theme}\0name\0{name}"),
+        IconSource::Path(path) => format!("{theme}\0path\0{}", path.display()),
+    };
+    let mut icons = ICONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    icons
+        .entry(key)
+        .or_insert_with(|| source.as_cosmic_icon())
+        .clone()
 }
 
 fn locales() -> Vec<String> {
