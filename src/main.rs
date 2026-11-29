@@ -48,7 +48,12 @@ struct Args {
 #[derive(Debug, Clone, Serialize, Deserialize, clap::Subcommand)]
 enum Cmd {
     /// Toggle the grid (default when no subcommand is given)
-    Toggle,
+    Toggle {
+        /// The panel whose button asked (`COSMIC_PANEL_NAME`), so "Attach to
+        /// panel" attaches that button only
+        #[arg(long)]
+        panel: Option<String>,
+    },
     /// Close the grid if it is open
     Close,
 }
@@ -110,6 +115,8 @@ struct Oumuamua {
     /// The invisible surface that stays open while the grid is hidden
     /// ([`Self::keep_alive_surface`]); `None` once the compositor closed it.
     keep_alive: Option<SurfaceId>,
+    /// The panel whose button opened the grid, if one did.
+    opened_from: Option<String>,
 }
 
 impl Oumuamua {
@@ -133,7 +140,7 @@ impl Oumuamua {
         }
     }
 
-    fn toggle(&mut self) -> Task<Message> {
+    fn toggle(&mut self, panel: Option<String>) -> Task<Message> {
         match self.state {
             State::Visible => self.hide(),
             State::Hidden
@@ -141,6 +148,7 @@ impl Oumuamua {
                     .last_hide
                     .is_none_or(|t| t.elapsed() > Duration::from_millis(150)) =>
             {
+                self.opened_from = panel;
                 self.show()
             }
             _ => Task::none(),
@@ -278,11 +286,13 @@ impl cosmic::Application for Oumuamua {
             size: Size::new(1920.0, 1080.0),
             last_hide: None,
             keep_alive: None,
+            opened_from: None,
         };
         // the first launch is itself a request to open
         let task = match args.cmd {
             Some(Cmd::Close) => Task::none(),
-            _ => app.show(),
+            Some(Cmd::Toggle { panel }) => app.toggle(panel),
+            None => app.show(),
         };
         let keep_alive = app.keep_alive_surface();
         (app, Task::batch([keep_alive, task]))
@@ -342,9 +352,13 @@ impl cosmic::Application for Oumuamua {
                 }
                 Some(grid::Event::Close) => return self.hide(),
                 Some(grid::Event::TogglePosition) => {
-                    // the panel applet watches this setting and takes over
-                    self.config
-                        .save_position(self.helper.as_ref(), Position::Panel);
+                    // the panel applet watches this setting and takes over;
+                    // opened some other way, every panel's button does
+                    self.config.save_position(
+                        self.helper.as_ref(),
+                        self.opened_from.as_deref(),
+                        Position::Panel,
+                    );
                     return self.hide();
                 }
                 None => {}
@@ -418,11 +432,11 @@ impl cosmic::Application for Oumuamua {
 
     fn dbus_activation(&mut self, msg: dbus_activation::Message) -> Task<Message> {
         match msg.msg {
-            dbus_activation::Details::Activate => self.toggle(),
+            dbus_activation::Details::Activate => self.toggle(None),
             dbus_activation::Details::ActivateAction { action, .. } => match Cmd::from_str(&action)
             {
                 Ok(Cmd::Close) => self.hide(),
-                Ok(Cmd::Toggle) => self.toggle(),
+                Ok(Cmd::Toggle { panel }) => self.toggle(panel),
                 Err(_) => Task::none(),
             },
             dbus_activation::Details::Open { .. } => Task::none(),

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! `cosmic-ext-oumuamua-applet`: the panel button.
 //!
+//! Each panel's button keeps its own choice ([`OumuamuaConfig::position_for`]).
+//!
 //! * `Position::Centered` (default): clicking runs `cosmic-ext-oumuamua`, which
 //!   toggles the centered grid (single instance over D-Bus).
 //! * `Position::Panel`: clicking opens the same grid as a popup attached to the
@@ -28,9 +30,14 @@ use oumuamua::config::{OumuamuaConfig, Position};
 use oumuamua::grid::{self, Grid, SEARCH_ID};
 
 /// Run `cosmic-ext-oumuamua` (toggles the centered grid) and reap it in the
-/// background so no zombie processes pile up in the panel applet.
-fn toggle_centered_grid() {
-    match std::process::Command::new("cosmic-ext-oumuamua").spawn() {
+/// background so no zombie processes pile up in the panel applet. `panel`
+/// tells the grid which button opened it, so "Attach to panel" attaches
+/// only that one.
+fn toggle_centered_grid(panel: &str) {
+    match std::process::Command::new("cosmic-ext-oumuamua")
+        .args(["toggle", "--panel", panel])
+        .spawn()
+    {
         Ok(mut child) => {
             std::thread::spawn(move || {
                 let _ = child.wait();
@@ -54,6 +61,8 @@ struct Applet {
     core: Core,
     helper: Option<cosmic_config::Config>,
     config: OumuamuaConfig,
+    /// The panel this button is on (`COSMIC_PANEL_NAME`).
+    panel: String,
     grid: Grid,
     popup: Option<Id>,
     /// Requests Wayland activation tokens so launched apps get focus.
@@ -172,11 +181,13 @@ impl cosmic::Application for Applet {
         let (helper, config) = OumuamuaConfig::load();
         let mut grid = Grid::new(Position::Panel);
         grid.apply_config(&config);
+        let panel = core.applet.panel_type.to_string();
         (
             Self {
                 core,
                 helper,
                 config,
+                panel,
                 grid,
                 popup: None,
                 token_tx: None,
@@ -196,8 +207,8 @@ impl cosmic::Application for Applet {
                 if self.popup.is_some() {
                     return self.close_popup();
                 }
-                match self.config.position {
-                    Position::Centered => toggle_centered_grid(),
+                match self.config.position_for(&self.panel) {
+                    Position::Centered => toggle_centered_grid(&self.panel),
                     Position::Panel => return self.open_popup(anchor),
                 }
             }
@@ -245,11 +256,14 @@ impl cosmic::Application for Applet {
                 }
                 Some(grid::Event::Close) => return self.close_popup(),
                 Some(grid::Event::TogglePosition) => {
-                    self.config
-                        .save_position(self.helper.as_ref(), Position::Centered);
+                    self.config.save_position(
+                        self.helper.as_ref(),
+                        Some(&self.panel),
+                        Position::Centered,
+                    );
                     let close = self.close_popup();
                     // open the centered grid right away so the switch feels instant
-                    toggle_centered_grid();
+                    toggle_centered_grid(&self.panel);
                     return close;
                 }
                 None => {}

@@ -58,7 +58,8 @@ Settings are stored with cosmic-config at `~/.config/cosmic/io.github.broly1.Oum
 
 | Key | Default | Meaning |
 |---|---|---|
-| `position` | `Centered` | `Centered` or `Panel` |
+| `position` | `Centered` | `Centered` or `Panel`, for panels without their own choice |
+| `panel_positions` | `{}` | Each panel's own choice, by panel name, e.g. `{"Panel": Panel, "Dock": Centered}`. *Attach to panel* and *Center on screen* change only the button you used. Chosen from a grid opened with the keyboard shortcut, they change every button. |
 | `columns` | `5` | Icons per row |
 | `rows` | `4` | Rows visible at once (the rest scrolls) |
 | `icon_size` | `52` | Icon size in pixels (32–128) |

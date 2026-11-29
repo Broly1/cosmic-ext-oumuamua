@@ -4,6 +4,8 @@
 //! Stored with cosmic-config under `~/.config/cosmic/<APP_ID>/v1/`, so both
 //! processes see changes live (the applet watches it to switch modes).
 
+use std::collections::BTreeMap;
+
 use cosmic::cosmic_config::{self, CosmicConfigEntry, cosmic_config_derive::CosmicConfigEntry};
 use serde::{Deserialize, Serialize};
 
@@ -22,7 +24,13 @@ pub enum Position {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, CosmicConfigEntry)]
 #[version = 1]
 pub struct OumuamuaConfig {
+    /// Where the grid opens from panels that have no choice of their own in
+    /// [`Self::panel_positions`].
     pub position: Position,
+    /// The choice made from each panel's button, by panel name
+    /// (`COSMIC_PANEL_NAME`: "Panel", "Dock", …), so a button on the top
+    /// panel and one on the dock can open the grid differently.
+    pub panel_positions: BTreeMap<String, Position>,
     /// Icons per row.
     pub columns: u16,
     /// Rows visible at once (the rest scrolls).
@@ -49,6 +57,7 @@ impl Default for OumuamuaConfig {
     fn default() -> Self {
         Self {
             position: Position::Centered,
+            panel_positions: BTreeMap::new(),
             columns: 5,
             rows: 4,
             icon_size: 52,
@@ -129,12 +138,44 @@ impl OumuamuaConfig {
         self.font_size = v;
     }
 
-    pub fn save_position(&mut self, helper: Option<&cosmic_config::Config>, position: Position) {
+    /// Where the grid opens from the button on panel `panel`.
+    #[must_use]
+    pub fn position_for(&self, panel: &str) -> Position {
+        self.panel_positions
+            .get(panel)
+            .copied()
+            .unwrap_or(self.position)
+    }
+
+    /// Save where the grid opens from the button on panel `panel`, or from
+    /// every panel when `panel` is `None` (the grid was opened some other
+    /// way, such as a keyboard shortcut).
+    pub fn save_position(
+        &mut self,
+        helper: Option<&cosmic_config::Config>,
+        panel: Option<&str>,
+        position: Position,
+    ) {
+        let mut panels = self.panel_positions.clone();
+        match panel {
+            Some(p) => {
+                panels.insert(p.to_string(), position);
+            }
+            None => {
+                panels.clear();
+                if let Some(h) = helper
+                    && let Err(e) = self.set_position(h, position)
+                {
+                    log::error!("failed to save position: {e:?}");
+                }
+                self.position = position;
+            }
+        }
         if let Some(h) = helper
-            && let Err(e) = self.set_position(h, position)
+            && let Err(e) = self.set_panel_positions(h, panels.clone())
         {
             log::error!("failed to save position: {e:?}");
         }
-        self.position = position;
+        self.panel_positions = panels;
     }
 }
