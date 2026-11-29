@@ -111,6 +111,13 @@ pub enum Msg {
     ShowAbout(bool),
     OpenUrl(&'static str),
     Power(Power),
+    /// Right-click on `apps[i]` in the tile at (row, column): open its menu.
+    AppMenu(usize, (usize, usize)),
+    CloseAppMenu,
+    /// Pin `apps[i]` to the app tray, or unpin it.
+    TogglePin(usize),
+    /// Run desktop action `k` of `apps[i]` ("New Window" and the like).
+    RunAction(usize, usize),
 }
 
 /// Session and power actions in the ⋯ menu, like the KDE launcher's.
@@ -232,6 +239,12 @@ pub struct Grid {
     /// Measured width of the chips row (all categories on one line).
     chips_w: f32,
     menu_open: bool,
+    /// The tile whose right-click menu is open: the app (index into `apps`)
+    /// and its (row, column), since a recent app also has a tile further
+    /// down and only the clicked one gets the menu.
+    app_menu: Option<(usize, (usize, usize))>,
+    /// App tray favorites, read when an app menu opens.
+    pinned: Vec<String>,
     /// Showing the About page instead of the apps.
     about: bool,
     symbolic_icon: bool,
@@ -265,6 +278,8 @@ impl Grid {
             mode,
             chips_w: 0.0,
             menu_open: false,
+            app_menu: None,
+            pinned: Vec::new(),
             about: false,
             symbolic_icon: false,
             text_scale: 1.0,
@@ -303,6 +318,7 @@ impl Grid {
         self.category = None;
         self.finding = None;
         self.menu_open = false;
+        self.app_menu = None;
         self.about = false;
         self.scroll_y = 0.0;
         self.refresh_recent();
@@ -478,6 +494,8 @@ impl Grid {
     }
 
     fn refilter(&mut self) {
+        // the tiles move, so an open app menu would point at another app
+        self.app_menu = None;
         let found = plugins::search(&self.query);
         self.results = found.items;
         self.isolate = found.isolate;
@@ -669,6 +687,7 @@ impl Grid {
                 self.refilter();
                 return Some(self.scroll_to(0.0));
             }
+            Msg::Back if self.app_menu.is_some() => self.app_menu = None,
             Msg::Back => {
                 if self.searching() || self.category.is_none() {
                     return Some(Event::Close);
@@ -703,8 +722,34 @@ impl Grid {
             }
             Msg::OpenUrl(url) => return Some(Event::OpenUrl(url)),
             Msg::Power(p) => return Some(Event::Power(p)),
+            Msg::AppMenu(..) | Msg::CloseAppMenu | Msg::TogglePin(_) => {
+                self.app_menu_update(&msg);
+            }
+            Msg::RunAction(i, k) => {
+                self.app_menu = None;
+                let app = self.apps.get(i)?.with_action(k)?;
+                return Some(Event::Launch(Arc::new(app)));
+            }
         }
         None
+    }
+
+    /// The app right-click menu's messages.
+    fn app_menu_update(&mut self, msg: &Msg) {
+        match *msg {
+            Msg::AppMenu(i, pos) => {
+                self.menu_open = false;
+                self.pinned = crate::pins::favorites();
+                self.app_menu = Some((i, pos));
+            }
+            Msg::TogglePin(i) => {
+                self.app_menu = None;
+                if let Some(app) = self.apps.get(i) {
+                    crate::pins::toggle(app.id());
+                }
+            }
+            _ => self.app_menu = None,
+        }
     }
 
     /// Search field with the ⋮ menu inside its right end.
@@ -1195,14 +1240,117 @@ impl Grid {
         .spacing(LABEL_GAP)
         .align_x(Alignment::Center);
         // no tooltip with the name: the label already shows it
-        button::custom(container(content).center_x(Length::Fill))
-            .selected(self.selected == Some(pos))
+        let tile = button::custom(container(content).center_x(Length::Fill))
+            .selected(self.selected == Some(pos) || self.app_menu == Some((i, pos)))
             .class(theme::Button::IconVertical)
             .width(Length::Fixed(cw))
             .height(Length::Fixed(ch))
             .padding([8, 4])
-            .on_press(Msg::Launch(i))
-            .into()
+            .on_press(Msg::Launch(i));
+        let tile = widget::mouse_area(tile).on_right_press(Msg::AppMenu(i, pos));
+        let mut menu = popover(tile).on_close(Msg::CloseAppMenu);
+        if self.app_menu == Some((i, pos)) {
+            // The popover only keeps the menu on the screen, not inside the
+            // launcher, so it opens towards the middle of the grid: to the
+            // left from the right half, upwards from the lower half.
+            let (popup, menu_w, menu_h) = self.app_menu_view(i);
+            let x = if pos.1 * 2 >= self.columns {
+                cw / 2.0 - menu_w
+            } else {
+                cw / 2.0
+            };
+            let tile_mid = self.row_y(pos.0) - self.scroll_y + ch / 2.0;
+            let y = if tile_mid > self.viewport_h() / 2.0 {
+                ch / 2.0 - menu_h
+            } else {
+                ch / 2.0
+            };
+            menu = menu
+                .position(widget::popover::Position::Point(cosmic::iced::Point::new(
+                    x, y,
+                )))
+                .popup(popup);
+        }
+        menu.into()
+    }
+
+    /// Right-click menu of `apps[i]`, like the App Library's: Run, the
+    /// app's own actions ("New Window"…), then "Pin to App Tray", ticked
+    /// when pinned.
+    ///
+    /// Returns the menu with its width and (estimated) height.
+    fn app_menu_view(&self, i: usize) -> (Element<'_, Msg>, f32, f32) {
+        let app = &self.apps[i];
+        let pinned = self.pinned.iter().any(|p| p == app.id());
+        let mut entries: Vec<(String, Msg, bool)> =
+            vec![(crate::fl!("run"), Msg::Launch(i), false)];
+        entries.extend(
+            app.entry
+                .desktop_actions
+                .iter()
+                .enumerate()
+                .map(|(k, a)| (a.name.clone(), Msg::RunAction(i, k), false)),
+        );
+        entries.push((crate::fl!("pin-to-app-tray"), Msg::TogglePin(i), pinned));
+
+        // as wide as the longest label, so nothing wraps
+        let longest = entries
+            .iter()
+            .map(|(label, ..)| text_width(label, self.sz(MENU_TEXT)))
+            .fold(0.0, f32::max);
+        let width = longest + MENU_ICON + MENU_ICON_GAP + 2.0 * MENU_ITEM_PAD + 2.0 * 4.0 + 12.0;
+        let last = entries.len() - 1;
+        let dividers = if last > 1 { 2.0 } else { 1.0 };
+        let item_h = self.sz(MENU_TEXT) * 1.4 + 12.0;
+        let height = (last + 1) as f32 * item_h + dividers + 2.0 * 4.0;
+        let mut items: Vec<Element<'_, Msg>> = Vec::with_capacity(entries.len() + 2);
+        for (k, (label, msg, checked)) in entries.into_iter().enumerate() {
+            // dividers after Run (when there are actions) and before Pin
+            if k == last || (k == 1 && last > 1) {
+                items.push(divider::horizontal::light().into());
+            }
+            // the check column is kept on every row so all labels line up
+            let check: Element<'_, Msg> = if checked {
+                icon::from_name("checkbox-checked-symbolic")
+                    .size(16)
+                    .symbolic(true)
+                    .icon()
+                    .class(theme::Svg::Custom(std::rc::Rc::new(|t: &cosmic::Theme| {
+                        cosmic::iced::widget::svg::Style {
+                            color: Some(t.cosmic().accent_color().into()),
+                        }
+                    })))
+                    .into()
+            } else {
+                widget::Space::new()
+                    .width(Length::Fixed(MENU_ICON))
+                    .height(Length::Fixed(MENU_ICON))
+                    .into()
+            };
+            items.push(
+                button::custom(
+                    row![
+                        check,
+                        text(label)
+                            .size(self.sz(MENU_TEXT))
+                            .wrapping(text::Wrapping::None),
+                    ]
+                    .spacing(MENU_ICON_GAP)
+                    .align_y(Alignment::Center),
+                )
+                .class(theme::Button::MenuItem)
+                .padding([6.0, MENU_ITEM_PAD])
+                .width(Length::Fill)
+                .on_press(msg)
+                .into(),
+            );
+        }
+        let menu = container(column(items))
+            .width(Length::Fixed(width.ceil()))
+            .padding(4)
+            .class(theme::Container::Dropdown)
+            .into();
+        (menu, width.ceil(), height)
     }
 }
 

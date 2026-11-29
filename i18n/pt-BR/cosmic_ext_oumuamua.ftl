@@ -20,6 +20,8 @@ theme-icon = Ícone do painel no estilo do tema de ícones
 original-icon = Ícone original no painel
 font-size = Tamanho da fonte
 clear-recent = Limpar aplicativos recentes
+run = Executar
+pin-to-app-tray = Fixar em aplicativos favoritos
 about = Sobre o Oumuamua
 
 # About page

@@ -173,6 +173,16 @@ impl App {
         &self.entry.name
     }
 
+    /// This app set to run its desktop action `k` ("New Window" and the
+    /// like) instead of its main command.
+    #[must_use]
+    pub fn with_action(&self, k: usize) -> Option<App> {
+        let action = self.entry.desktop_actions.get(k)?;
+        let mut app = self.clone();
+        app.entry.exec = Some(action.exec.clone());
+        Some(app)
+    }
+
     /// Lower score = better match; `None` = no match.
     pub fn score(&self, query_lc: &str) -> Option<u32> {
         if query_lc.is_empty() {

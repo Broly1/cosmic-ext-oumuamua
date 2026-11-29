@@ -20,6 +20,8 @@ theme-icon = Panel icon in icon theme style
 original-icon = Original panel icon
 font-size = Font size
 clear-recent = Clear recent apps
+run = Run
+pin-to-app-tray = Pin to App Tray
 about = About Oumuamua
 
 # About page

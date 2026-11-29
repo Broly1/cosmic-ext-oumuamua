@@ -20,6 +20,8 @@ theme-icon = Icono del panel al estilo del tema de iconos
 original-icon = Icono original en el panel
 font-size = Tamaño de fuente
 clear-recent = Borrar aplicaciones recientes
+run = Ejecutar
+pin-to-app-tray = Fijar a la bandeja
 about = Acerca de Oumuamua
 
 # About page

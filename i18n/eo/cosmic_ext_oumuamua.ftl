@@ -20,6 +20,8 @@ theme-icon = Panela piktogramo laŭ la piktograma etoso
 original-icon = Originala panela piktogramo
 font-size = Tipara grando
 clear-recent = Forviŝi lastatempajn aplikaĵojn
+run = Lanĉi
+pin-to-app-tray = Fiksi al la aplikaĵa pleto
 about = Pri Oumuamua
 
 # About page

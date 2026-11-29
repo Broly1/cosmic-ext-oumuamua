@@ -7,6 +7,7 @@ pub mod clipboard;
 pub mod config;
 pub mod grid;
 pub mod i18n;
+pub mod pins;
 pub mod plugins;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
