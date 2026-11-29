@@ -4,7 +4,7 @@
 //! Stored with cosmic-config under `~/.config/cosmic/<APP_ID>/v1/`, so both
 //! processes see changes live (the applet watches it to switch modes).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cosmic::cosmic_config::{self, CosmicConfigEntry, cosmic_config_derive::CosmicConfigEntry};
 use serde::{Deserialize, Serialize};
@@ -43,7 +43,22 @@ pub struct OumuamuaConfig {
     pub symbolic_icon: bool,
     /// Desktop-entry IDs of recently launched apps, most recent first.
     pub recent: Vec<String>,
+    /// Mark newly installed apps, and the categories they went to, with a
+    /// green dot, like Plasma's "Highlight newly installed applications".
+    pub highlight_new_apps: bool,
+    /// Desktop-entry IDs of the apps installed when the grid last opened;
+    /// empty until the first open, which marks nothing as new.
+    pub known_apps: Vec<String>,
+    /// Newly installed apps not opened yet, with when they were first seen
+    /// (Unix time in seconds). They stay new for [`NEW_APP_SECS`].
+    pub new_apps: BTreeMap<String, u64>,
+    /// Apps uninstalled less than [`NEW_APP_SECS`] ago, with when they were
+    /// last seen, so reinstalling one doesn't mark it as new.
+    pub removed_apps: BTreeMap<String, u64>,
 }
+
+/// How long a newly installed app stays marked, like Plasma: 3 days.
+pub const NEW_APP_SECS: u64 = 3 * 24 * 60 * 60;
 
 const MAX_RECENT: usize = 24;
 
@@ -64,6 +79,10 @@ impl Default for OumuamuaConfig {
             font_size: DEFAULT_FONT_SIZE,
             symbolic_icon: false,
             recent: Vec::new(),
+            highlight_new_apps: true,
+            known_apps: Vec::new(),
+            new_apps: BTreeMap::new(),
+            removed_apps: BTreeMap::new(),
         }
     }
 }
@@ -177,5 +196,163 @@ impl OumuamuaConfig {
             log::error!("failed to save position: {e:?}");
         }
         self.panel_positions = panels;
+    }
+
+    pub fn toggle_highlight_new_apps(&mut self, helper: Option<&cosmic_config::Config>) {
+        let v = !self.highlight_new_apps;
+        if let Some(h) = helper
+            && let Err(e) = self.set_highlight_new_apps(h, v)
+        {
+            log::error!("failed to save new app highlighting: {e:?}");
+        }
+        self.highlight_new_apps = v;
+    }
+
+    /// Note which apps are installed (`installed`, desktop-entry IDs) at
+    /// `now` (Unix seconds), like Plasma does: an app that wasn't installed
+    /// last time becomes new, unless this is the first look or it was
+    /// uninstalled only recently; marks and uninstalled apps are forgotten
+    /// after [`NEW_APP_SECS`]. Kept up to date even with highlighting off,
+    /// so turning it on doesn't mark everything installed meanwhile.
+    pub fn track_apps<'a>(
+        &mut self,
+        helper: Option<&cosmic_config::Config>,
+        installed: impl IntoIterator<Item = &'a str>,
+        now: u64,
+    ) {
+        let installed: BTreeSet<&str> = installed.into_iter().collect();
+        let first_look = self.known_apps.is_empty();
+        let mut new_apps = self.new_apps.clone();
+        let mut removed = self.removed_apps.clone();
+        for id in &self.known_apps {
+            if !installed.contains(id.as_str()) {
+                removed.entry(id.clone()).or_insert(now);
+            }
+        }
+        for &id in &installed {
+            if !first_look && !self.known_apps.iter().any(|k| k == id) && !removed.contains_key(id)
+            {
+                new_apps.entry(id.to_string()).or_insert(now);
+            }
+            removed.remove(id);
+        }
+        new_apps.retain(|_, seen| now.saturating_sub(*seen) < NEW_APP_SECS);
+        removed.retain(|_, seen| now.saturating_sub(*seen) < NEW_APP_SECS);
+        let known: Vec<String> = installed.iter().map(|id| (*id).to_string()).collect();
+
+        if let Some(h) = helper {
+            let saved = [
+                (known != self.known_apps)
+                    .then(|| self.set_known_apps(h, known.clone()))
+                    .transpose(),
+                (new_apps != self.new_apps)
+                    .then(|| self.set_new_apps(h, new_apps.clone()))
+                    .transpose(),
+                (removed != self.removed_apps)
+                    .then(|| self.set_removed_apps(h, removed.clone()))
+                    .transpose(),
+            ];
+            for e in saved.into_iter().filter_map(Result::err) {
+                log::error!("failed to save installed apps: {e:?}");
+            }
+        }
+        self.known_apps = known;
+        self.new_apps = new_apps;
+        self.removed_apps = removed;
+    }
+
+    /// App `id` was opened: it's no longer new.
+    pub fn opened_app(&mut self, helper: Option<&cosmic_config::Config>, id: &str) {
+        if !self.new_apps.contains_key(id) {
+            return;
+        }
+        let mut new_apps = self.new_apps.clone();
+        new_apps.remove(id);
+        // the setter saves only a value that differs from the field
+        if let Some(h) = helper
+            && let Err(e) = self.set_new_apps(h, new_apps.clone())
+        {
+            log::error!("failed to save new apps: {e:?}");
+        }
+        self.new_apps = new_apps;
+    }
+}
+
+/// Now, in Unix seconds.
+#[must_use]
+pub fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DAY: u64 = 24 * 60 * 60;
+
+    fn track(c: &mut OumuamuaConfig, apps: &[&str], now: u64) {
+        c.track_apps(None, apps.iter().copied(), now);
+    }
+
+    #[test]
+    fn first_look_marks_nothing() {
+        let mut c = OumuamuaConfig::default();
+        track(&mut c, &["a", "b"], 100);
+        assert!(c.new_apps.is_empty());
+        assert_eq!(c.known_apps, ["a", "b"]);
+    }
+
+    #[test]
+    fn new_app_is_marked_for_three_days() {
+        let mut c = OumuamuaConfig::default();
+        track(&mut c, &["a"], 0);
+        track(&mut c, &["a", "b"], DAY);
+        assert_eq!(c.new_apps.get("b"), Some(&DAY));
+        // first-seen time doesn't move on later opens
+        track(&mut c, &["a", "b"], 2 * DAY);
+        assert_eq!(c.new_apps.get("b"), Some(&DAY));
+        track(&mut c, &["a", "b"], 4 * DAY - 1);
+        assert!(c.new_apps.contains_key("b"));
+        track(&mut c, &["a", "b"], 4 * DAY);
+        assert!(c.new_apps.is_empty());
+    }
+
+    #[test]
+    fn opening_clears_the_mark() {
+        let mut c = OumuamuaConfig::default();
+        track(&mut c, &["a"], 0);
+        track(&mut c, &["a", "b"], 1);
+        c.opened_app(None, "b");
+        assert!(c.new_apps.is_empty());
+        track(&mut c, &["a", "b"], 2);
+        assert!(c.new_apps.is_empty());
+    }
+
+    #[test]
+    fn reinstalling_soon_isnt_new_but_later_is() {
+        let mut c = OumuamuaConfig::default();
+        track(&mut c, &["a", "b"], 0);
+        track(&mut c, &["a"], DAY);
+        assert_eq!(c.removed_apps.get("b"), Some(&DAY));
+        track(&mut c, &["a", "b"], 2 * DAY);
+        assert!(c.new_apps.is_empty());
+        assert!(c.removed_apps.is_empty());
+        track(&mut c, &["a"], 3 * DAY);
+        track(&mut c, &["a"], 7 * DAY);
+        assert!(c.removed_apps.is_empty());
+        track(&mut c, &["a", "b"], 8 * DAY);
+        assert!(c.new_apps.contains_key("b"));
+    }
+
+    #[test]
+    fn new_app_uninstalled_and_back_keeps_its_first_seen() {
+        let mut c = OumuamuaConfig::default();
+        track(&mut c, &["a"], 0);
+        track(&mut c, &["a", "b"], DAY);
+        track(&mut c, &["a"], 2 * DAY);
+        track(&mut c, &["a", "b"], 2 * DAY + 1);
+        assert_eq!(c.new_apps.get("b"), Some(&DAY));
     }
 }

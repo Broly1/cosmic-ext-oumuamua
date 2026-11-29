@@ -36,6 +36,7 @@ This is a community project. It is not affiliated with or endorsed by System76.
   | part of a window title | Switch to that open window. |
 
 - **Fast keyboard use.** Start typing to search. The arrow keys and Tab move the selection, Enter opens it, Alt+1…9 opens a result directly, Esc closes, and PgUp/PgDn jump a screen.
+- **New apps are marked.** Like Plasma's Kickoff, a newly installed app gets a green dot before its name, and so does the category chip it went to. The dot goes away when you open the app, or after 3 days. *Hide dots on new apps* in the ⋮ menu turns it off.
 - **Adjustable font size.** *Font size* in the ⋮ menu goes from 9 to 20, like the spin buttons in COSMIC Settings. Every text in the grid, the results and the menu follows, and the cells grow with it.
 - **Glass that follows your desktop settings.** The grid uses COSMIC's own Frosted glass settings (*Settings → Desktop → Appearance → Frosted glass*):
   - The centered grid follows the **System interface** toggle.
@@ -66,6 +67,8 @@ Settings are stored with cosmic-config at `~/.config/cosmic/io.github.broly1.Oum
 | `symbolic_icon` | `false` | Use the monochrome panel icon |
 | `font_size` | `13` | Font size of the app names (9–20); the rest of the text follows |
 | `recent` | `[]` | Recently launched desktop entry IDs, newest first |
+| `highlight_new_apps` | `true` | Mark newly installed apps and their category with a green dot |
+| `known_apps`, `new_apps`, `removed_apps` | | Kept by the launcher to find new apps; no need to edit |
 
 Categories come from each app's freedesktop.org `Categories=` key. Office and finance apps go to Productivity & Finance, graphics and development tools to Creativity, browsers, mail and chat to Social, games and media players to Entertainment, and system tools to Utilities. Everything else goes to Other.
 

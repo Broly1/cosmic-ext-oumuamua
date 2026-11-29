@@ -107,6 +107,7 @@ pub enum Msg {
     TogglePosition,
     ClearRecent,
     ToggleIcon,
+    ToggleNewDots,
     /// Text size one step larger (+1) or smaller (-1).
     TextSize(i32),
     ShowAbout(bool),
@@ -199,6 +200,7 @@ pub enum Event {
     TogglePosition,
     ClearRecent,
     ToggleIcon,
+    ToggleNewDots,
     /// Text size one step larger (+1) or smaller (-1); the owner saves it.
     TextSize(i32),
     OpenUrl(&'static str),
@@ -263,6 +265,11 @@ pub struct Grid {
     /// Showing the About page instead of the apps.
     about: bool,
     symbolic_icon: bool,
+    /// Marking newly installed apps is on.
+    highlight_new: bool,
+    /// Desktop-entry IDs of the newly installed apps to mark; empty while
+    /// marking is off.
+    new_ids: Vec<String>,
     /// Text size of the whole menu, 1.0 = normal: the chosen app-name font
     /// size over the default ([`OumuamuaConfig::font_size`]).
     text_scale: f32,
@@ -301,6 +308,8 @@ impl Grid {
             pinned: Vec::new(),
             about: false,
             symbolic_icon: false,
+            highlight_new: true,
+            new_ids: Vec::new(),
             text_scale: 1.0,
             scroll_y: 0.0,
             pixel_scale: None,
@@ -312,6 +321,17 @@ impl Grid {
         self.visible_rows = config.rows.clamp(2, 8) as usize;
         self.icon_size = config.icon_size.clamp(32, 128);
         self.symbolic_icon = config.symbolic_icon;
+        self.highlight_new = config.highlight_new_apps;
+        let new_ids: Vec<String> = if config.highlight_new_apps {
+            config.new_apps.keys().cloned().collect()
+        } else {
+            Vec::new()
+        };
+        if new_ids != self.new_ids {
+            self.new_ids = new_ids;
+            // the chips with a dot got wider
+            self.chips_w = self.measure_chips();
+        }
         let size = config
             .font_size
             .clamp(crate::config::MIN_FONT_SIZE, crate::config::MAX_FONT_SIZE);
@@ -337,6 +357,19 @@ impl Grid {
     fn tile_icon_px(&self) -> Option<u32> {
         self.pixel_scale
             .map(|s| (s * f32::from(self.icon_size)).ceil() as u32)
+    }
+
+    /// Desktop-entry IDs of the apps listed, for tracking new ones.
+    pub fn app_ids(&self) -> impl Iterator<Item = &str> {
+        self.apps.iter().map(|a| a.id())
+    }
+
+    fn is_new(&self, app: &App) -> bool {
+        self.new_ids.iter().any(|id| id == app.id())
+    }
+
+    fn category_has_new(&self, c: Category) -> bool {
+        self.apps.iter().any(|a| a.category == c && self.is_new(a))
     }
 
     /// Reload the application list and reset the view (called on open).
@@ -407,7 +440,14 @@ impl Grid {
             .categories
             .iter()
             // +2: rounding room so the last chip never clips
-            .map(|c| text_width(&c.label(), self.sz(CHIP_TEXT)) + 2.0 * CHIP_PAD + 2.0)
+            .map(|&c| {
+                let dot = if self.category_has_new(c) {
+                    NEW_DOT_GAP + NEW_DOT
+                } else {
+                    0.0
+                };
+                text_width(&c.label(), self.sz(CHIP_TEXT)) + dot + 2.0 * CHIP_PAD + 2.0
+            })
             .sum();
         // room for the back arrow on both sides, so the centered chips
         // never run under it
@@ -747,6 +787,10 @@ impl Grid {
                 self.menu_open = false;
                 return Some(Event::ToggleIcon);
             }
+            Msg::ToggleNewDots => {
+                self.menu_open = false;
+                return Some(Event::ToggleNewDots);
+            }
             // the menu stays open, so the change can be watched
             Msg::TextSize(step) => return Some(Event::TextSize(step)),
             Msg::ShowAbout(show) => {
@@ -835,10 +879,16 @@ impl Grid {
             } else {
                 crate::fl!("theme-icon")
             };
+            let new_dots_label = if self.highlight_new {
+                crate::fl!("hide-new-dots")
+            } else {
+                crate::fl!("show-new-dots")
+            };
             // every entry has an icon so all labels line up
             let mut entries: Vec<(&'static str, String, Msg)> = vec![
                 (move_icon, move_label, Msg::TogglePosition),
                 ("image-x-generic-symbolic", icon_label, Msg::ToggleIcon),
+                ("starred-symbolic", new_dots_label, Msg::ToggleNewDots),
                 (
                     "edit-clear-symbolic",
                     crate::fl!("clear-recent"),
@@ -867,7 +917,7 @@ impl Grid {
             let mut items: Vec<Element<'_, Msg>> = Vec::with_capacity(entries.len() + 2);
             for (i, (icon_name, label, msg)) in entries.into_iter().enumerate() {
                 // dividers before the power actions and before About
-                if i == 3 || i == 3 + Power::ALL.len() {
+                if i == 4 || i == 4 + Power::ALL.len() {
                     items.push(divider::horizontal::light().into());
                 }
                 items.push(
@@ -888,7 +938,7 @@ impl Grid {
                     .into(),
                 );
             }
-            items.insert(3, self.text_size_row(size_label));
+            items.insert(4, self.text_size_row(size_label));
             // Under the button with the right edges lined up, so the menu
             // opens leftwards inside the launcher instead of hanging half
             // outside it. The button is a 16 px icon with 6 px padding.
@@ -940,7 +990,17 @@ impl Grid {
             .categories
             .iter()
             .map(|&c| {
-                button::custom(text(c.label()).size(self.sz(CHIP_TEXT)))
+                let label = text(c.label()).size(self.sz(CHIP_TEXT));
+                // a newly installed app went to this category
+                let content: Element<'_, Msg> = if self.category_has_new(c) {
+                    row![new_dot(), label]
+                        .spacing(NEW_DOT_GAP)
+                        .align_y(Alignment::Center)
+                        .into()
+                } else {
+                    label.into()
+                };
+                button::custom(content)
                     .class(if self.category == Some(c) {
                         theme::Button::Suggested
                     } else {
@@ -1314,19 +1374,41 @@ impl Grid {
         // ellipsis only when the name needs more.
         let label_w = (cw - 8.0 - 2.0 * LABEL_MARGIN).max(1.0);
         let name = app.name();
+        let label = text(name)
+            .size(self.sz(LABEL_TEXT))
+            .height(Length::Fixed(self.sz(LABEL_H)))
+            .align_x(Alignment::Center)
+            .wrapping(text::Wrapping::WordOrGlyph)
+            .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(2)));
+        let label: Element<'_, Msg> = if self.is_new(app) {
+            // A newly installed app: a dot just left of the name's first
+            // line, drawn over the free space there so the name stays
+            // exactly where it is. A name filling the line gets the dot in
+            // the margin beside it.
+            let first_line = first_line_width(name, self.sz(LABEL_TEXT), label_w);
+            let left =
+                (LABEL_MARGIN + (label_w - first_line) / 2.0 - NEW_DOT_GAP - NEW_DOT).max(0.0);
+            let top = ((self.sz(LABEL_TEXT) * 1.3 - NEW_DOT) / 2.0).max(0.0);
+            cosmic::iced::widget::stack![
+                container(label.width(Length::Fixed(label_w)))
+                    .center_x(Length::Fixed(label_w + 2.0 * LABEL_MARGIN)),
+                container(new_dot()).padding(Padding {
+                    top,
+                    left,
+                    ..Padding::ZERO
+                }),
+            ]
+            .into()
+        } else {
+            label.width(Length::Fixed(label_w)).into()
+        };
         let content = column![
             app.tile_icon
                 .clone()
                 .icon()
                 .width(Length::Fixed(icon_px))
                 .height(Length::Fixed(icon_px)),
-            text(name)
-                .size(self.sz(LABEL_TEXT))
-                .width(Length::Fixed(label_w))
-                .height(Length::Fixed(self.sz(LABEL_H)))
-                .align_x(Alignment::Center)
-                .wrapping(text::Wrapping::WordOrGlyph)
-                .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(2))),
+            label,
         ]
         .spacing(LABEL_GAP)
         .align_x(Alignment::Center);
@@ -1517,6 +1599,32 @@ fn tag<'a>(label: String, bold: bool, scale: f32) -> container::Container<'a, Ms
         }))
 }
 
+/// Green of the dot marking newly installed apps: fixed rather than the
+/// accent color, which can be hard to see on the glass and already marks
+/// the selection.
+const NEW_DOT_COLOR: cosmic::iced::Color = cosmic::iced::Color::from_rgb(
+    0x27 as f32 / 255.0,
+    0xae as f32 / 255.0,
+    0x60 as f32 / 255.0,
+);
+const NEW_DOT: f32 = 7.0;
+/// Space between a dot and the name next to it.
+const NEW_DOT_GAP: f32 = 5.0;
+
+/// The green dot marking a newly installed app, like Plasma's Kickoff.
+fn new_dot<'a>() -> Element<'a, Msg> {
+    container(widget::Space::new().width(NEW_DOT).height(NEW_DOT))
+        .class(theme::Container::custom(|_| container::Style {
+            background: Some(cosmic::iced::Background::Color(NEW_DOT_COLOR)),
+            border: cosmic::iced::Border {
+                radius: (NEW_DOT / 2.0).into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }))
+        .into()
+}
+
 /// Alt+N shortcut badge.
 fn badge<'a>(label: String, scale: f32) -> container::Container<'a, Msg, cosmic::Theme> {
     tag(label, true, scale)
@@ -1528,6 +1636,28 @@ fn pill(label: &str, scale: f32) -> container::Container<'_, Msg, cosmic::Theme>
 }
 
 /// Width of one line of `s` in the theme's font at `size` logical pixels.
+/// Width of the first line of `s` wrapped at word boundaries to `max`, as
+/// the tile labels wrap: the words that fit, or at most `max` when even the
+/// first word doesn't.
+fn first_line_width(s: &str, size: f32, max: f32) -> f32 {
+    let mut line = String::new();
+    let mut width = 0.0;
+    for word in s.split_whitespace() {
+        let candidate = if line.is_empty() {
+            word.to_string()
+        } else {
+            format!("{line} {word}")
+        };
+        let w = text_width(&candidate, size);
+        if w > max {
+            return if line.is_empty() { max } else { width };
+        }
+        line = candidate;
+        width = w;
+    }
+    width
+}
+
 fn text_width(s: &str, size: f32) -> f32 {
     text_width_in(s, size, cosmic::font::default())
 }

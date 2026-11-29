@@ -201,6 +201,12 @@ impl Oumuamua {
         self.state = State::WaitingToBeShown;
         self.grid.set_pixel_scale(self.pixel_scale());
         self.grid.reset();
+        self.config.track_apps(
+            self.helper.as_ref(),
+            self.grid.app_ids(),
+            oumuamua::config::unix_now(),
+        );
+        self.grid.apply_config(&self.config);
         cosmic::surface::surface_task(app_layer_shell(
             |app: &Oumuamua| LiveSettings {
                 padding: Some(app.padding()),
@@ -357,6 +363,10 @@ impl cosmic::Application for Oumuamua {
                     self.config.toggle_symbolic_icon(self.helper.as_ref());
                     self.grid.apply_config(&self.config);
                 }
+                Some(grid::Event::ToggleNewDots) => {
+                    self.config.toggle_highlight_new_apps(self.helper.as_ref());
+                    self.grid.apply_config(&self.config);
+                }
                 Some(grid::Event::TextSize(step)) => {
                     self.config.step_font_size(self.helper.as_ref(), step);
                     log::debug!("font size step {step}: now {}", self.config.font_size);
@@ -396,6 +406,7 @@ impl cosmic::Application for Oumuamua {
             },
             Message::Launch(app, token) => {
                 self.config.record_launch(self.helper.as_ref(), app.id());
+                self.config.opened_app(self.helper.as_ref(), app.id());
                 self.grid.apply_config(&self.config);
                 tokio::spawn(oumuamua::apps::launch(app, token));
                 return self.hide();

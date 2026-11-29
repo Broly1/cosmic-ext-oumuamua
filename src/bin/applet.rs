@@ -81,6 +81,12 @@ impl Applet {
 
     fn open_popup(&mut self, anchor: Rectangle) -> Task<Message> {
         self.grid.reset();
+        self.config.track_apps(
+            self.helper.as_ref(),
+            self.grid.app_ids(),
+            oumuamua::config::unix_now(),
+        );
+        self.grid.apply_config(&self.config);
         let (w, h) = self.grid.panel_size();
         let open = cosmic::task::message(cosmic::Action::Surface(app_popup::<Applet>(
             // default live settings: libcosmic applies the theme's applet
@@ -134,6 +140,7 @@ impl Applet {
 
     fn launch(&mut self, app: Arc<App>) -> Task<Message> {
         self.config.record_launch(self.helper.as_ref(), app.id());
+        self.config.opened_app(self.helper.as_ref(), app.id());
         self.grid.apply_config(&self.config);
         match self.token_tx.as_ref() {
             // ask the compositor for an activation token first (see Message::Token)
@@ -233,6 +240,10 @@ impl cosmic::Application for Applet {
                 }
                 Some(grid::Event::ToggleIcon) => {
                     self.config.toggle_symbolic_icon(self.helper.as_ref());
+                    self.grid.apply_config(&self.config);
+                }
+                Some(grid::Event::ToggleNewDots) => {
+                    self.config.toggle_highlight_new_apps(self.helper.as_ref());
                     self.grid.apply_config(&self.config);
                 }
                 Some(grid::Event::TextSize(step)) => {
