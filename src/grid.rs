@@ -1090,21 +1090,26 @@ impl Grid {
             .padding(Self::bleed_pad())
             .width(Length::Fill)
             .into();
-        if self.app_menu.is_none() {
-            return grid;
-        }
         // Like COSMIC's App Library: while an app menu is open, a press
         // anywhere else closes it, so a left click never launches the app
         // under it, and a right click opens the next menu on release. The
-        // menu itself is an overlay above this layer.
-        let shield = widget::mouse_area(
-            widget::Space::new()
-                .width(Length::Fill)
-                .height(Length::Fill),
-        )
-        .on_press(Msg::CloseAppMenu)
-        .on_right_press(Msg::CloseAppMenu)
-        .on_middle_press(Msg::CloseAppMenu);
+        // menu itself is an overlay above this layer. The layer is always
+        // there (empty without a menu): adding it only for the menu changed
+        // the widget tree, which lost the scroll position, so a right click
+        // after scrolling jumped to the top and put the menu off screen.
+        let shield: Element<'_, Msg> = if self.app_menu.is_some() {
+            widget::mouse_area(
+                widget::Space::new()
+                    .width(Length::Fill)
+                    .height(Length::Fill),
+            )
+            .on_press(Msg::CloseAppMenu)
+            .on_right_press(Msg::CloseAppMenu)
+            .on_middle_press(Msg::CloseAppMenu)
+            .into()
+        } else {
+            widget::Space::new().into()
+        };
         cosmic::iced::widget::stack![grid, shield].into()
     }
 
