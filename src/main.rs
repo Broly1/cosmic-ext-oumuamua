@@ -264,6 +264,8 @@ impl cosmic::Application for Oumuamua {
         core.set_app_type(cosmic::core::AppType::System);
         // start watching open windows now, off the UI thread
         std::thread::spawn(oumuamua::plugins::windows::warm_up);
+        // and the GPU list ("Run on …" in app menus, dual-GPU machines)
+        std::thread::spawn(oumuamua::apps::detect_gpus);
         let (helper, config) = OumuamuaConfig::load();
         let mut grid = Grid::new(Position::Centered);
         grid.apply_config(&config);

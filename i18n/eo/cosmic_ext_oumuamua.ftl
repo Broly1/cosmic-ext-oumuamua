@@ -21,6 +21,8 @@ original-icon = Originala panela piktogramo
 font-size = Tipara grando
 clear-recent = Forviŝi lastatempajn aplikaĵojn
 run = Lanĉi
+run-on = Lanĉi per { $gpu }
+run-on-default = (Defaŭlta)
 pin-to-app-tray = Fiksi al la aplikaĵa pleto
 about = Pri Oumuamua
 

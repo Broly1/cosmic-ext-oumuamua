@@ -21,6 +21,8 @@ original-icon = Original panel icon
 font-size = Font size
 clear-recent = Clear recent apps
 run = Run
+run-on = Run on { $gpu }
+run-on-default = (Default)
 pin-to-app-tray = Pin to App Tray
 about = About Oumuamua
 

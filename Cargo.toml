@@ -35,6 +35,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "sync", "process", "time"] }
 walkdir = "2"
+# system bus connection for the GPU list (same zbus as cosmic-launch)
+zbus = { version = "6", default-features = false, features = ["tokio"] }
 # clipboard that outlives the launcher surface (ext-data-control-v1)
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
@@ -73,7 +75,8 @@ features = [
 git = "https://github.com/pop-os/libcosmic"
 rev = "009fb9d4138f25615122c4ccc42d025472da9cdd"
 default-features = false
-features = ["tokio"]
+# dbus: GPU list from switcheroo-control, for dual-GPU machines
+features = ["tokio", "dbus"]
 
 [profile.release]
 lto = "thin"

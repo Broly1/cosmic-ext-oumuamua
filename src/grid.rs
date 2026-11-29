@@ -118,9 +118,19 @@ pub enum Msg {
     CloseAppMenu,
     /// Pin `apps[i]` to the app tray, or unpin it.
     TogglePin(usize),
-    /// Run `apps[i]` from its menu: desktop action `k` ("New Window" and
-    /// the like), or its main command for `None` ("Run").
-    RunAction(usize, Option<usize>),
+    /// Run `apps[i]` from its menu.
+    RunAction(usize, MenuRun),
+}
+
+/// What an app menu entry runs.
+#[derive(Debug, Clone, Copy)]
+pub enum MenuRun {
+    /// "Run": the main command, on the GPU the app prefers.
+    Main,
+    /// "Run on …": the main command on GPU `j` of [`crate::apps::gpus`].
+    Gpu(usize),
+    /// Desktop action `k` ("New Window" and the like).
+    Action(usize),
 }
 
 /// Session and power actions in the ⋯ menu, like the KDE launcher's.
@@ -736,13 +746,14 @@ impl Grid {
         None
     }
 
-    /// "Run" or desktop action `k` chosen in the menu of `apps[i]`.
-    fn run_from_menu(&mut self, i: usize, k: Option<usize>) -> Option<Event> {
+    /// An entry chosen in the menu of `apps[i]`: Run, Run on …, or an action.
+    fn run_from_menu(&mut self, i: usize, run: MenuRun) -> Option<Event> {
         self.app_menu = None;
         let app = self.apps.get(i)?;
-        let app = match k {
-            Some(k) => Arc::new(app.with_action(k)?),
-            None => app.clone(),
+        let app = match run {
+            MenuRun::Main => app.clone(),
+            MenuRun::Gpu(j) => Arc::new(app.with_gpu(j)),
+            MenuRun::Action(k) => Arc::new(app.with_action(k)?),
         };
         Some(Event::Launch(app))
     }
@@ -1342,14 +1353,33 @@ impl Grid {
     fn app_menu_view(&self, i: usize) -> (Element<'_, Msg>, f32, f32) {
         let app = &self.apps[i];
         let pinned = self.pinned.iter().any(|p| p == app.id());
-        let mut entries: Vec<(String, Msg, bool)> =
-            vec![(crate::fl!("run"), Msg::RunAction(i, None), false)];
+        // On a dual-GPU machine "Run" becomes one "Run on …" per GPU, with
+        // the one the app normally gets marked "(Default)", as in the App
+        // Library.
+        let gpus = crate::apps::gpus();
+        let mut entries: Vec<(String, Msg, bool)> = if gpus.is_empty() {
+            vec![(crate::fl!("run"), Msg::RunAction(i, MenuRun::Main), false)]
+        } else {
+            let default = app.gpu_preference().preferred(gpus);
+            gpus.iter()
+                .enumerate()
+                .map(|(j, g)| {
+                    let mut label = crate::fl!("run-on", gpu = g.name.as_str());
+                    if Some(j) == default {
+                        label = format!("{label} {}", crate::fl!("run-on-default"));
+                    }
+                    (label, Msg::RunAction(i, MenuRun::Gpu(j)), false)
+                })
+                .collect()
+        };
+        let runs = entries.len();
+        let actions = app.entry.desktop_actions.len();
         entries.extend(
             app.entry
                 .desktop_actions
                 .iter()
                 .enumerate()
-                .map(|(k, a)| (a.name.clone(), Msg::RunAction(i, Some(k)), false)),
+                .map(|(k, a)| (a.name.clone(), Msg::RunAction(i, MenuRun::Action(k)), false)),
         );
         entries.push((crate::fl!("pin-to-app-tray"), Msg::TogglePin(i), pinned));
 
@@ -1360,13 +1390,14 @@ impl Grid {
             .fold(0.0, f32::max);
         let width = longest + MENU_ICON + MENU_ICON_GAP + 2.0 * MENU_ITEM_PAD + 2.0 * 4.0 + 12.0;
         let last = entries.len() - 1;
-        let dividers = if last > 1 { 2.0 } else { 1.0 };
+        let dividers = if actions > 0 { 2.0 } else { 1.0 };
         let item_h = self.sz(MENU_TEXT) * 1.4 + 12.0;
         let height = (last + 1) as f32 * item_h + dividers + 2.0 * 4.0;
         let mut items: Vec<Element<'_, Msg>> = Vec::with_capacity(entries.len() + 2);
         for (k, (label, msg, checked)) in entries.into_iter().enumerate() {
-            // dividers after Run (when there are actions) and before Pin
-            if k == last || (k == 1 && last > 1) {
+            // dividers after the Run entries (when there are actions) and
+            // before Pin
+            if k == last || (k == runs && actions > 0) {
                 items.push(divider::horizontal::light().into());
             }
             // the check column is kept on every row so all labels line up

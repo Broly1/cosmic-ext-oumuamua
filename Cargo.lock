@@ -1099,6 +1099,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "xdgen",
+ "zbus 6.5.0",
 ]
 
 [[package]]

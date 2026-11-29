@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Installed applications: loading, searching and launching.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+
+use cosmic_launch::gpu;
 
 use cosmic::desktop::{DesktopEntryData, IconSourceExt};
 use cosmic::widget::icon;
@@ -148,6 +150,8 @@ pub struct App {
     name_lc: String,
     /// Lower-cased id + categories, used as a weaker match.
     extra_lc: String,
+    /// GPU picked in the app's menu ("Run on …"), an index into [`gpus`].
+    gpu: Option<usize>,
 }
 
 impl App {
@@ -162,6 +166,7 @@ impl App {
             category,
             name_lc,
             extra_lc,
+            gpu: None,
         }
     }
 
@@ -171,6 +176,25 @@ impl App {
 
     pub fn name(&self) -> &str {
         &self.entry.name
+    }
+
+    /// This app set to run on GPU `j` of [`gpus`] ("Run on …").
+    #[must_use]
+    pub fn with_gpu(&self, j: usize) -> App {
+        let mut app = self.clone();
+        app.gpu = Some(j);
+        app
+    }
+
+    /// The GPU the app runs on unless one is picked: the other (discrete)
+    /// GPU when its desktop entry asks for it (`PrefersNonDefaultGPU`).
+    #[must_use]
+    pub fn gpu_preference(&self) -> gpu::Preference {
+        if self.entry.prefers_dgpu {
+            gpu::Preference::NonDefault
+        } else {
+            gpu::Preference::Default
+        }
     }
 
     /// This app set to run its desktop action `k` ("New Window" and the
@@ -243,8 +267,35 @@ pub fn load() -> Vec<Arc<App>> {
     apps
 }
 
+static GPUS: OnceLock<Vec<gpu::Descriptor>> = OnceLock::new();
+
+/// The GPUs apps can be launched on, like in COSMIC's App Library. Empty
+/// unless the machine has two (switcheroo-control reports a dual GPU), and
+/// until [`detect_gpus`] finished.
+pub fn gpus() -> &'static [gpu::Descriptor] {
+    GPUS.get().map_or(&[], Vec::as_slice)
+}
+
+/// Ask switcheroo-control for the GPUs, once, at startup. Blocks, so it is
+/// run on its own thread.
+pub fn detect_gpus() {
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return;
+    };
+    let found = rt.block_on(async {
+        let conn = zbus::Connection::system().await.ok()?;
+        Some(gpu::enumerate(&conn).await?.collect::<Vec<_>>())
+    });
+    let _ = GPUS.set(found.unwrap_or_default());
+}
+
 /// Launch an application detached from this process (double fork + setsid),
-/// passing the Wayland activation token so the new window gets focus.
+/// passing the Wayland activation token so the new window gets focus. On a
+/// dual-GPU machine it runs on the GPU picked in its menu, or on the one its
+/// desktop entry prefers.
 pub async fn launch(app: Arc<App>, token: Option<String>) {
     let mut env = Vec::new();
     if let Some(t) = token {
@@ -253,6 +304,13 @@ pub async fn launch(app: Arc<App>, token: Option<String>) {
     }
     let result = cosmic_launch::Launcher::new(&app.entry)
         .env_vars(env)
+        .gpu_env(
+            gpus(),
+            Some(
+                app.gpu
+                    .map_or_else(|| app.gpu_preference(), gpu::Preference::Id),
+            ),
+        )
         .working_directory(app.entry.working_directory.as_deref())
         .spawn_detached(&[] as &[&str])
         .await;

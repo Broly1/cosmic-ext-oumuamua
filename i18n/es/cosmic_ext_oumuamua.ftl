@@ -21,6 +21,8 @@ original-icon = Icono original en el panel
 font-size = Tamaño de fuente
 clear-recent = Borrar aplicaciones recientes
 run = Ejecutar
+run-on = Ejecutar en { $gpu }
+run-on-default = (Predeterminado)
 pin-to-app-tray = Fijar a la bandeja
 about = Acerca de Oumuamua
 
