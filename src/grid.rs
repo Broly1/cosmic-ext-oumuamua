@@ -16,6 +16,7 @@
 )]
 
 use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
 
 use cosmic::iced::widget::scrollable::AbsoluteOffset;
 use cosmic::iced::widget::{column, row, text};
@@ -111,13 +112,15 @@ pub enum Msg {
     ShowAbout(bool),
     OpenUrl(&'static str),
     Power(Power),
-    /// Right-click on `apps[i]` in the tile at (row, column): open its menu.
+    /// Right-click on `apps[i]` in the tile at (row, column): open its menu
+    /// (on release; the press already closed any other one).
     AppMenu(usize, (usize, usize)),
     CloseAppMenu,
     /// Pin `apps[i]` to the app tray, or unpin it.
     TogglePin(usize),
-    /// Run desktop action `k` of `apps[i]` ("New Window" and the like).
-    RunAction(usize, usize),
+    /// Run `apps[i]` from its menu: desktop action `k` ("New Window" and
+    /// the like), or its main command for `None` ("Run").
+    RunAction(usize, Option<usize>),
 }
 
 /// Session and power actions in the ⋯ menu, like the KDE launcher's.
@@ -243,6 +246,8 @@ pub struct Grid {
     /// and its (row, column), since a recent app also has a tile further
     /// down and only the clicked one gets the menu.
     app_menu: Option<(usize, (usize, usize))>,
+    /// When an app menu last closed by a click outside it.
+    app_menu_closed: Option<Instant>,
     /// App tray favorites, read when an app menu opens.
     pinned: Vec<String>,
     /// Showing the About page instead of the apps.
@@ -279,6 +284,7 @@ impl Grid {
             chips_w: 0.0,
             menu_open: false,
             app_menu: None,
+            app_menu_closed: None,
             pinned: Vec::new(),
             about: false,
             symbolic_icon: false,
@@ -653,7 +659,7 @@ impl Grid {
                 }
                 return self.app_at(sel).map(|a| Event::Launch(a.clone()));
             }
-            Msg::Launch(i) => return self.apps.get(i).map(|a| Event::Launch(a.clone())),
+            Msg::Launch(i) => return self.launch_tile(i),
             Msg::Activate(row) if self.searching() => return self.activate(row),
             Msg::Activate(_) => {}
             Msg::AltHeld(held) => self.alt_held = held,
@@ -725,13 +731,42 @@ impl Grid {
             Msg::AppMenu(..) | Msg::CloseAppMenu | Msg::TogglePin(_) => {
                 self.app_menu_update(&msg);
             }
-            Msg::RunAction(i, k) => {
-                self.app_menu = None;
-                let app = self.apps.get(i)?.with_action(k)?;
-                return Some(Event::Launch(Arc::new(app)));
-            }
+            Msg::RunAction(i, k) => return self.run_from_menu(i, k),
         }
         None
+    }
+
+    /// "Run" or desktop action `k` chosen in the menu of `apps[i]`.
+    fn run_from_menu(&mut self, i: usize, k: Option<usize>) -> Option<Event> {
+        self.app_menu = None;
+        let app = self.apps.get(i)?;
+        let app = match k {
+            Some(k) => Arc::new(app.with_action(k)?),
+            None => app.clone(),
+        };
+        Some(Event::Launch(app))
+    }
+
+    /// A click on tile `apps[i]`: launch it, unless an app menu was open
+    /// (then the click only closes the menu).
+    fn launch_tile(&mut self, i: usize) -> Option<Event> {
+        if self.app_menu_closing() {
+            return None;
+        }
+        self.apps.get(i).map(|a| Event::Launch(a.clone()))
+    }
+
+    /// A left click on a tile that arrives while an app menu is open, or
+    /// right after one closed, only closes it, like in COSMIC's App Library.
+    /// One click can reach both the menu's outside-click handlers and the
+    /// tile under it, so the tile's half is dropped.
+    fn app_menu_closing(&mut self) -> bool {
+        if self.app_menu.take().is_some() {
+            self.app_menu_closed = Some(Instant::now());
+            return true;
+        }
+        self.app_menu_closed
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(300))
     }
 
     /// The app right-click menu's messages.
@@ -748,7 +783,11 @@ impl Grid {
                     crate::pins::toggle(app.id());
                 }
             }
-            _ => self.app_menu = None,
+            _ => {
+                if self.app_menu.take().is_some() {
+                    self.app_menu_closed = Some(Instant::now());
+                }
+            }
         }
     }
 
@@ -757,9 +796,7 @@ impl Grid {
         let menu_btn = button::icon(icon::from_name("view-more-symbolic").size(16))
             .padding(6)
             .on_press(Msg::ToggleMenu);
-        let mut menu = popover(menu_btn)
-            .position(widget::popover::Position::Bottom)
-            .on_close(Msg::CloseMenu);
+        let mut menu = popover(menu_btn).on_close(Msg::CloseMenu);
         if self.menu_open {
             let (move_icon, move_label) = match self.mode {
                 Position::Centered => ("pin-symbolic", crate::fl!("attach-to-panel")),
@@ -824,7 +861,12 @@ impl Grid {
                 );
             }
             items.insert(3, self.text_size_row(size_label));
-            menu = menu.popup(
+            // Under the button with the right edges lined up, so the menu
+            // opens leftwards inside the launcher instead of hanging half
+            // outside it. The button is a 16 px icon with 6 px padding.
+            let btn = 16.0 + 2.0 * 6.0;
+            let at = cosmic::iced::Point::new(btn - width.ceil(), btn + 4.0);
+            menu = menu.position(widget::popover::Position::Point(at)).popup(
                 container(column(items))
                     .width(Length::Fixed(width.ceil()))
                     .padding(4)
@@ -1015,11 +1057,27 @@ impl Grid {
             grid.into()
         };
 
-        column![header, chips, body]
+        let grid: Element<'_, Msg> = column![header, chips, body]
             .spacing(GAP)
             .padding(Self::bleed_pad())
             .width(Length::Fill)
-            .into()
+            .into();
+        if self.app_menu.is_none() {
+            return grid;
+        }
+        // Like COSMIC's App Library: while an app menu is open, a press
+        // anywhere else closes it, so a left click never launches the app
+        // under it, and a right click opens the next menu on release. The
+        // menu itself is an overlay above this layer.
+        let shield = widget::mouse_area(
+            widget::Space::new()
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+        .on_press(Msg::CloseAppMenu)
+        .on_right_press(Msg::CloseAppMenu)
+        .on_middle_press(Msg::CloseAppMenu);
+        cosmic::iced::widget::stack![grid, shield].into()
     }
 
     /// The results list shown while typing, in place of the chips and the
@@ -1247,23 +1305,25 @@ impl Grid {
             .height(Length::Fixed(ch))
             .padding([8, 4])
             .on_press(Msg::Launch(i));
-        let tile = widget::mouse_area(tile).on_right_press(Msg::AppMenu(i, pos));
+        let tile = widget::mouse_area(tile).on_right_release(Msg::AppMenu(i, pos));
         let mut menu = popover(tile).on_close(Msg::CloseAppMenu);
         if self.app_menu == Some((i, pos)) {
-            // The popover only keeps the menu on the screen, not inside the
-            // launcher, so it opens towards the middle of the grid: to the
-            // left from the right half, upwards from the lower half.
+            // Beside the tile, like the App Library's menu: on its right,
+            // top edges lined up. The popover only keeps the menu on the
+            // screen, not inside the launcher, so it flips to the left side
+            // in the right half of the grid and lines up the bottom edges in
+            // the lower half.
             let (popup, menu_w, menu_h) = self.app_menu_view(i);
             let x = if pos.1 * 2 >= self.columns {
-                cw / 2.0 - menu_w
+                -menu_w
             } else {
-                cw / 2.0
+                cw
             };
             let tile_mid = self.row_y(pos.0) - self.scroll_y + ch / 2.0;
             let y = if tile_mid > self.viewport_h() / 2.0 {
-                ch / 2.0 - menu_h
+                ch - menu_h
             } else {
-                ch / 2.0
+                0.0
             };
             menu = menu
                 .position(widget::popover::Position::Point(cosmic::iced::Point::new(
@@ -1283,13 +1343,13 @@ impl Grid {
         let app = &self.apps[i];
         let pinned = self.pinned.iter().any(|p| p == app.id());
         let mut entries: Vec<(String, Msg, bool)> =
-            vec![(crate::fl!("run"), Msg::Launch(i), false)];
+            vec![(crate::fl!("run"), Msg::RunAction(i, None), false)];
         entries.extend(
             app.entry
                 .desktop_actions
                 .iter()
                 .enumerate()
-                .map(|(k, a)| (a.name.clone(), Msg::RunAction(i, k), false)),
+                .map(|(k, a)| (a.name.clone(), Msg::RunAction(i, Some(k)), false)),
         );
         entries.push((crate::fl!("pin-to-app-tray"), Msg::TogglePin(i), pinned));
 
