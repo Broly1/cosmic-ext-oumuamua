@@ -280,16 +280,41 @@ fn app_icon(
     source: &cosmic::desktop::fde::IconSource,
     tile_px: Option<u32>,
 ) -> (icon::Handle, icon::Handle) {
-    let mut icons = icons();
-    let cached = icons.entry(icon_key(source)).or_insert_with(|| CachedIcon {
-        handle: source.as_cosmic_icon(),
-        tile: None,
-    });
-    let tile = match &cached.tile {
-        Some((px, tile)) if Some(*px) == tile_px => tile.clone(),
-        _ => cached.handle.clone(),
-    };
-    (cached.handle.clone(), tile)
+    let key = icon_key(source);
+    if let Some(cached) = icons().get(&key) {
+        let tile = match &cached.tile {
+            Some((px, tile)) if Some(*px) == tile_px => tile.clone(),
+            _ => cached.handle.clone(),
+        };
+        return (cached.handle.clone(), tile);
+    }
+    let handle = source.as_cosmic_icon();
+    // A missing icon shows a placeholder, which isn't kept: an app's icon
+    // can be installed after its desktop entry, and then shows on the next
+    // open.
+    if icon_exists(source) {
+        icons().insert(
+            key,
+            CachedIcon {
+                handle: handle.clone(),
+                tile: None,
+            },
+        );
+    }
+    (handle.clone(), handle)
+}
+
+fn icon_exists(source: &cosmic::desktop::fde::IconSource) -> bool {
+    use cosmic::desktop::fde::IconSource;
+    match source {
+        IconSource::Name(name) => icon::from_name(name.as_str())
+            .prefer_svg(true)
+            .size(128)
+            .fallback(None)
+            .path()
+            .is_some(),
+        IconSource::Path(path) => path.exists(),
+    }
 }
 
 /// Draw the SVG app icons at the grid's tile size, `px` physical pixels, on
@@ -360,6 +385,14 @@ fn draw_svg(
         ..usvg::Options::default()
     };
     let tree = match svg.data() {
+        // Only a plain file of reasonable size: any desktop entry, even a
+        // user's own, can name the icon file, and reading a FIFO would block
+        // this thread for good.
+        Data::Path(path)
+            if !std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= 4 << 20) =>
+        {
+            return None;
+        }
         Data::Path(path) => {
             usvg::Tree::from_str(&std::fs::read_to_string(path).ok()?, &options).ok()?
         }
