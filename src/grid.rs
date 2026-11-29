@@ -267,6 +267,9 @@ pub struct Grid {
     /// size over the default ([`OumuamuaConfig::font_size`]).
     text_scale: f32,
     scroll_y: f32,
+    /// Physical pixels per logical pixel where the grid opens, when every
+    /// output has the same scale; `None` while unknown.
+    pixel_scale: Option<f32>,
 }
 
 impl Grid {
@@ -300,6 +303,7 @@ impl Grid {
             symbolic_icon: false,
             text_scale: 1.0,
             scroll_y: 0.0,
+            pixel_scale: None,
         }
     }
 
@@ -322,9 +326,22 @@ impl Grid {
         }
     }
 
+    /// See [`Grid::pixel_scale`]: the outputs' scale times libcosmic's.
+    pub fn set_pixel_scale(&mut self, scale: Option<f32>) {
+        self.pixel_scale = scale;
+    }
+
+    /// A tile icon's size in physical pixels, rounded like the renderer
+    /// rounds it.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn tile_icon_px(&self) -> Option<u32> {
+        self.pixel_scale
+            .map(|s| (s * f32::from(self.icon_size)).ceil() as u32)
+    }
+
     /// Reload the application list and reset the view (called on open).
     pub fn reset(&mut self) {
-        self.apps = crate::apps::load();
+        self.apps = crate::apps::load(self.tile_icon_px());
         self.categories = Category::ALL
             .into_iter()
             .filter(|c| self.apps.iter().any(|a| a.category == *c))
@@ -1293,7 +1310,7 @@ impl Grid {
         let label_w = (cw - 8.0 - 2.0 * LABEL_MARGIN).max(1.0);
         let name = app.name();
         let content = column![
-            app.icon
+            app.tile_icon
                 .clone()
                 .icon()
                 .width(Length::Fixed(icon_px))

@@ -2,6 +2,7 @@
 //! Installed applications: loading, searching and launching.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use cosmic_launch::gpu;
@@ -146,6 +147,9 @@ impl Category {
 pub struct App {
     pub entry: DesktopEntryData,
     pub icon: icon::Handle,
+    /// The icon for the grid's tiles: drawn ahead of time at the tile's
+    /// size once [`draw_tiles`] has run, else the same as `icon`.
+    pub tile_icon: icon::Handle,
     pub category: Category,
     /// Lower-cased name, used for matching.
     name_lc: String,
@@ -156,14 +160,15 @@ pub struct App {
 }
 
 impl App {
-    fn new(entry: DesktopEntryData) -> Self {
-        let icon = app_icon(&entry.icon);
+    fn new(entry: DesktopEntryData, tile_px: Option<u32>) -> Self {
+        let (icon, tile_icon) = app_icon(&entry.icon, tile_px);
         let category = Category::from_freedesktop(&entry.categories);
         let name_lc = entry.name.to_lowercase();
         let extra_lc = format!("{} {}", entry.id, entry.categories.join(" ")).to_lowercase();
         Self {
             entry,
             icon,
+            tile_icon,
             category,
             name_lc,
             extra_lc,
@@ -246,22 +251,129 @@ fn is_subsequence(needle: &str, hay: &str) -> bool {
 /// theme took about 50 ms on a slow PC each time, and a new handle makes the
 /// renderer draw the icon again. Keyed by theme so a theme change finds the
 /// new icons.
-static ICONS: LazyLock<Mutex<HashMap<String, icon::Handle>>> = LazyLock::new(Mutex::default);
+static ICONS: LazyLock<Mutex<HashMap<String, CachedIcon>>> = LazyLock::new(Mutex::default);
 
-fn app_icon(source: &cosmic::desktop::fde::IconSource) -> icon::Handle {
+struct CachedIcon {
+    handle: icon::Handle,
+    /// The icon drawn at a tile's size in physical pixels.
+    tile: Option<(u32, icon::Handle)>,
+}
+
+fn icons() -> std::sync::MutexGuard<'static, HashMap<String, CachedIcon>> {
+    ICONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn icon_key(source: &cosmic::desktop::fde::IconSource) -> String {
     use cosmic::desktop::fde::IconSource;
     let theme = cosmic::icon_theme::default();
-    let key = match source {
+    match source {
         IconSource::Name(name) => format!("{theme}\0name\0{name}"),
         IconSource::Path(path) => format!("{theme}\0path\0{}", path.display()),
+    }
+}
+
+/// The app's icon and its tile icon: the one drawn at `tile_px` when there
+/// is one, else the icon itself.
+fn app_icon(
+    source: &cosmic::desktop::fde::IconSource,
+    tile_px: Option<u32>,
+) -> (icon::Handle, icon::Handle) {
+    let mut icons = icons();
+    let cached = icons.entry(icon_key(source)).or_insert_with(|| CachedIcon {
+        handle: source.as_cosmic_icon(),
+        tile: None,
+    });
+    let tile = match &cached.tile {
+        Some((px, tile)) if Some(*px) == tile_px => tile.clone(),
+        _ => cached.handle.clone(),
     };
-    let mut icons = ICONS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    icons
-        .entry(key)
-        .or_insert_with(|| source.as_cosmic_icon())
-        .clone()
+    (cached.handle.clone(), tile)
+}
+
+/// Draw the SVG app icons at the grid's tile size, `px` physical pixels, on
+/// a thread of its own, for the next opens. The renderer keeps the pixels
+/// it draws only as long as the grid's surface, which is made again on
+/// every open, so every open read and drew every SVG icon again (about
+/// 30 ms on a slow PC). Ready-made pixels only need copying to the GPU.
+/// Drawn like the renderer does, so the icons look the same.
+fn draw_tiles(apps: &[Arc<App>], px: u32) {
+    static DRAWING: AtomicBool = AtomicBool::new(false);
+    let todo: Vec<(String, icon::Handle)> = {
+        let icons = icons();
+        apps.iter()
+            .filter_map(|a| {
+                let key = icon_key(&a.entry.icon);
+                let cached = icons.get(&key)?;
+                let ready = cached.tile.as_ref().is_some_and(|(p, _)| *p == px);
+                let svg = matches!(cached.handle.data, icon::Data::Svg(_));
+                (svg && !ready).then(|| (key, cached.handle.clone()))
+            })
+            .collect()
+    };
+    if todo.is_empty() || DRAWING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("oumuamua-icons".into())
+        .spawn(move || {
+            let mut fonts = resvg::usvg::fontdb::Database::new();
+            fonts.load_system_fonts();
+            let fonts = Arc::new(fonts);
+            for (key, handle) in todo {
+                // SVG drawing can panic on a broken file; that icon then
+                // stays an SVG, like the renderer leaves it out.
+                let tile = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    draw_svg(&handle, px, &fonts)
+                }))
+                .ok()
+                .flatten();
+                if let Some(tile) = tile
+                    && let Some(cached) = icons().get_mut(&key)
+                {
+                    cached.tile = Some((px, tile));
+                }
+            }
+            DRAWING.store(false, Ordering::Release);
+        });
+    if spawned.is_err() {
+        DRAWING.store(false, Ordering::Release);
+    }
+}
+
+/// `handle`'s SVG drawn at `px` × `px` the way libcosmic's renderer draws
+/// it (iced's `wgpu/src/image/vector.rs`): scaled to fit, premultiplied
+/// pixels.
+fn draw_svg(
+    handle: &icon::Handle,
+    px: u32,
+    fonts: &Arc<resvg::usvg::fontdb::Database>,
+) -> Option<icon::Handle> {
+    use cosmic::iced::advanced::svg::Data;
+    use resvg::{tiny_skia, usvg};
+    let icon::Data::Svg(svg) = &handle.data else {
+        return None;
+    };
+    let options = usvg::Options {
+        fontdb: fonts.clone(),
+        ..usvg::Options::default()
+    };
+    let tree = match svg.data() {
+        Data::Path(path) => {
+            usvg::Tree::from_str(&std::fs::read_to_string(path).ok()?, &options).ok()?
+        }
+        Data::Bytes(bytes) => usvg::Tree::from_data(bytes, &options).ok()?,
+    };
+    let mut pixmap = tiny_skia::Pixmap::new(px, px)?;
+    let size = tree.size().to_int_size();
+    let target = size.scale_to_height(px)?;
+    let transform = tiny_skia::Transform::from_scale(
+        target.width() as f32 / size.width() as f32,
+        target.height() as f32 / size.height() as f32,
+    );
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    Some(icon::from_raster_pixels(px, px, pixmap.take()))
 }
 
 fn locales() -> Vec<String> {
@@ -276,18 +388,23 @@ fn locales() -> Vec<String> {
     v
 }
 
-/// Load visible applications, sorted A–Z.
+/// Load visible applications, sorted A–Z. With `tile_px`, the grid's tile
+/// size in physical pixels, their icons are also drawn at that size for
+/// the next opens.
 #[must_use]
-pub fn load() -> Vec<Arc<App>> {
+pub fn load(tile_px: Option<u32>) -> Vec<Arc<App>> {
     let locales = locales();
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
     let mut apps: Vec<Arc<App>> =
         cosmic::desktop::load_applications(&locales, false, desktop.as_deref())
             .filter(|d| d.exec.is_some())
-            .map(|d| Arc::new(App::new(d)))
+            .map(|d| Arc::new(App::new(d, tile_px)))
             .collect();
     apps.sort_by(|a, b| a.name_lc.cmp(&b.name_lc));
     apps.dedup_by(|a, b| a.entry.id == b.entry.id);
+    if let Some(px) = tile_px {
+        draw_tiles(&apps, px);
+    }
     apps
 }
 

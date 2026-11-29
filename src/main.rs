@@ -11,12 +11,15 @@
 //! together with the padding (so it never covers the whole screen), and is
 //! re-applied live when that setting changes.
 
+use std::collections::HashMap;
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 use clap::Parser;
 use cosmic::app::{Core, CosmicFlags, Settings, Task};
+use cosmic::cctk::sctk::output::OutputInfo;
 use cosmic::cctk::sctk::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
+use cosmic::cctk::wayland_client::protocol::wl_output::WlOutput;
 use cosmic::cosmic_config;
 use cosmic::iced::core::event::{PlatformSpecific, wayland};
 use cosmic::iced::core::keyboard::{Key, key::Named};
@@ -96,9 +99,10 @@ enum Message {
     ReapplyBlur,
     Opened(Size, SurfaceId),
     Layer(wayland::LayerEvent, SurfaceId),
-    /// An output appeared or changed: recreate the keep-alive surface if
-    /// the compositor closed it.
-    Output,
+    /// An output appeared or changed, with its scale when known: recreate
+    /// the keep-alive surface if the compositor closed it.
+    Output(WlOutput, Option<f32>),
+    OutputRemoved(WlOutput),
     Config(OumuamuaConfig),
     Launch(std::sync::Arc<oumuamua::apps::App>, Option<String>),
 }
@@ -117,6 +121,8 @@ struct Oumuamua {
     keep_alive: Option<SurfaceId>,
     /// The panel whose button opened the grid, if one did.
     opened_from: Option<String>,
+    /// Each output's scale, `None` while unknown.
+    output_scales: HashMap<WlOutput, Option<f32>>,
 }
 
 impl Oumuamua {
@@ -180,8 +186,20 @@ impl Oumuamua {
         self.core.system_theme().cosmic().frosted_system_interface
     }
 
+    /// Physical pixels per logical pixel of the grid's surface: the outputs'
+    /// scale times libcosmic's. `None` unless every output has the same
+    /// known scale, since the compositor picks the output the grid opens on.
+    fn pixel_scale(&self) -> Option<f32> {
+        let mut scales = self.output_scales.values();
+        let first = (*scales.next()?)?;
+        scales
+            .all(|s| s.is_some_and(|s| (s - first).abs() < 1e-4))
+            .then(|| first * self.core.scale_factor())
+    }
+
     fn show(&mut self) -> Task<Message> {
         self.state = State::WaitingToBeShown;
+        self.grid.set_pixel_scale(self.pixel_scale());
         self.grid.reset();
         cosmic::surface::surface_task(app_layer_shell(
             |app: &Oumuamua| LiveSettings {
@@ -245,6 +263,18 @@ impl Oumuamua {
     }
 }
 
+/// An output's scale: its current mode over its logical size, rounded to
+/// the 1/120 steps of Wayland's fractional scale.
+#[allow(clippy::cast_precision_loss)]
+fn output_scale(info: &OutputInfo) -> Option<f32> {
+    let (w, h) = info.logical_size?;
+    let (mw, mh) = info.modes.iter().find(|m| m.current)?.dimensions;
+    // max of both sides, so a rotated output still matches
+    let (logical, physical) = (w.max(h), mw.max(mh));
+    (logical > 0 && physical > 0)
+        .then(|| (physical as f32 * 120.0 / logical as f32).round() / 120.0)
+}
+
 /// Re-apply our blur after libcosmic's own blur commands for this update.
 fn reapply_blur_later() -> Task<Message> {
     Task::future(async {
@@ -287,6 +317,7 @@ impl cosmic::Application for Oumuamua {
             last_hide: None,
             keep_alive: None,
             opened_from: None,
+            output_scales: HashMap::new(),
         };
         // the first launch is itself a request to open
         let task = match args.cmd {
@@ -391,7 +422,15 @@ impl cosmic::Application for Oumuamua {
             Message::Layer(wayland::LayerEvent::Done, id) if self.keep_alive == Some(id) => {
                 self.keep_alive = None;
             }
-            Message::Output if self.keep_alive.is_none() => return self.keep_alive_surface(),
+            Message::Output(output, scale) => {
+                self.output_scales.insert(output, scale);
+                if self.keep_alive.is_none() {
+                    return self.keep_alive_surface();
+                }
+            }
+            Message::OutputRemoved(output) => {
+                self.output_scales.remove(&output);
+            }
             Message::Layer(ev, id) if id == SurfaceId::RESERVED => match ev {
                 wayland::LayerEvent::Focused => return text_input::focus(SEARCH_ID.clone()),
                 wayland::LayerEvent::Unfocused if self.state == State::Visible => {
@@ -399,11 +438,7 @@ impl cosmic::Application for Oumuamua {
                 }
                 _ => {}
             },
-            Message::Noop
-            | Message::ReapplyBlur
-            | Message::Opened(..)
-            | Message::Layer(..)
-            | Message::Output => {}
+            Message::Noop | Message::ReapplyBlur | Message::Opened(..) | Message::Layer(..) => {}
             Message::Config(config) => {
                 self.config = config;
                 self.grid.apply_config(&self.config);
@@ -495,11 +530,16 @@ impl cosmic::Application for Oumuamua {
                     wayland::Event::Layer(e, _, id),
                 )) => Some(Message::Layer(e, id)),
                 cosmic::iced::Event::PlatformSpecific(PlatformSpecific::Wayland(
-                    wayland::Event::Output(
-                        wayland::OutputEvent::Created(_) | wayland::OutputEvent::InfoUpdate(_),
-                        _,
-                    ),
-                )) => Some(Message::Output),
+                    wayland::Event::Output(event, output),
+                )) => Some(match event {
+                    wayland::OutputEvent::Created(info) => {
+                        Message::Output(output, info.as_ref().and_then(output_scale))
+                    }
+                    wayland::OutputEvent::InfoUpdate(info) => {
+                        Message::Output(output, output_scale(&info))
+                    }
+                    wayland::OutputEvent::Removed => Message::OutputRemoved(output),
+                }),
                 cosmic::iced::Event::PlatformSpecific(PlatformSpecific::Wayland(
                     wayland::Event::BlurEnabled,
                 )) => Some(Message::BlurEnabled),

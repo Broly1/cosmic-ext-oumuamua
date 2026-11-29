@@ -35,6 +35,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "sync", "process", "time"] }
 walkdir = "2"
+# draws app icons ahead of time; the same resvg libcosmic's renderer uses
+resvg = "0.45"
 # system bus connection for the GPU list (same zbus as cosmic-launch)
 zbus = { version = "6", default-features = false, features = ["tokio"] }
 # clipboard that outlives the launcher surface (ext-data-control-v1)
