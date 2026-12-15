@@ -108,6 +108,7 @@ pub enum Msg {
     ClearRecent,
     ToggleIcon,
     ToggleNewDots,
+    ToggleSuperKey,
     /// Text size one step larger (+1) or smaller (-1).
     TextSize(i32),
     ShowAbout(bool),
@@ -201,6 +202,7 @@ pub enum Event {
     ClearRecent,
     ToggleIcon,
     ToggleNewDots,
+    ToggleSuperKey,
     /// Text size one step larger (+1) or smaller (-1); the owner saves it.
     TextSize(i32),
     OpenUrl(&'static str),
@@ -267,6 +269,8 @@ pub struct Grid {
     symbolic_icon: bool,
     /// Marking newly installed apps is on.
     highlight_new: bool,
+    /// The Super key opens the grid.
+    super_key: bool,
     /// Desktop-entry IDs of the newly installed apps to mark; empty while
     /// marking is off.
     new_ids: Vec<String>,
@@ -314,6 +318,7 @@ impl Grid {
             about: false,
             symbolic_icon: false,
             highlight_new: true,
+            super_key: true,
             new_ids: Vec::new(),
             text_scale: 1.0,
             scroll_y: 0.0,
@@ -327,6 +332,7 @@ impl Grid {
         self.icon_size = config.icon_size.clamp(32, 128);
         self.symbolic_icon = config.symbolic_icon;
         self.highlight_new = config.highlight_new_apps;
+        self.super_key = config.super_key;
         let new_ids: Vec<String> = if config.highlight_new_apps {
             config.new_apps.keys().cloned().collect()
         } else {
@@ -783,6 +789,10 @@ impl Grid {
                 self.menu_open = false;
                 return Some(Event::ToggleIcon);
             }
+            Msg::ToggleSuperKey => {
+                self.menu_open = false;
+                return Some(Event::ToggleSuperKey);
+            }
             Msg::ToggleNewDots => {
                 self.menu_open = false;
                 return Some(Event::ToggleNewDots);
@@ -880,11 +890,21 @@ impl Grid {
             } else {
                 crate::fl!("show-new-dots")
             };
+            let super_key_label = if self.super_key {
+                crate::fl!("super-key-off")
+            } else {
+                crate::fl!("super-key-on")
+            };
             // every entry has an icon so all labels line up
             let mut entries: Vec<(&'static str, String, Msg)> = vec![
                 (move_icon, move_label, Msg::TogglePosition),
                 ("image-x-generic-symbolic", icon_label, Msg::ToggleIcon),
                 ("starred-symbolic", new_dots_label, Msg::ToggleNewDots),
+                (
+                    "input-keyboard-symbolic",
+                    super_key_label,
+                    Msg::ToggleSuperKey,
+                ),
                 (
                     "edit-clear-symbolic",
                     crate::fl!("clear-recent"),
@@ -910,10 +930,12 @@ impl Grid {
             let width =
                 longest + MENU_ICON + MENU_ICON_GAP + 2.0 * MENU_ITEM_PAD + 2.0 * 4.0 + 12.0;
 
+            // the entries before the power actions
+            const SETTINGS: usize = 5;
             let mut items: Vec<Element<'_, Msg>> = Vec::with_capacity(entries.len() + 2);
             for (i, (icon_name, label, msg)) in entries.into_iter().enumerate() {
                 // dividers before the power actions and before About
-                if i == 4 || i == 4 + Power::ALL.len() {
+                if i == SETTINGS || i == SETTINGS + Power::ALL.len() {
                     items.push(divider::horizontal::light().into());
                 }
                 items.push(
@@ -934,7 +956,7 @@ impl Grid {
                     .into(),
                 );
             }
-            items.insert(4, self.text_size_row(size_label));
+            items.insert(SETTINGS, self.text_size_row(size_label));
             // Under the button with the right edges lined up, so the menu
             // opens leftwards inside the launcher instead of hanging half
             // outside it. The button is a 16 px icon with 6 px padding.

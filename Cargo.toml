@@ -80,6 +80,11 @@ default-features = false
 # dbus: GPU list from switcheroo-control, for dual-GPU machines
 features = ["tokio", "dbus"]
 
+# COSMIC's keyboard shortcuts: Super opens the grid by default. The same
+# source as libcosmic's, so the locked revision is shared.
+[dependencies.cosmic-settings-config]
+git = "https://github.com/pop-os/cosmic-settings-daemon"
+
 [profile.release]
 lto = "thin"
 

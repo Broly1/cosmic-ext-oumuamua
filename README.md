@@ -51,7 +51,7 @@ This is a community project. It is not affiliated with or endorsed by System76.
 
 | Binary | What it is |
 |---|---|
-| `cosmic-ext-oumuamua` | The grid. It runs as a single instance: running it again toggles it open or closed. Bind it to a key in *Settings → Keyboard → Custom shortcuts*. |
+| `cosmic-ext-oumuamua` | The grid. It runs as a single instance: running it again toggles it open or closed. The Super key opens it (see below); you can also bind it to a key in *Settings → Keyboard → Custom shortcuts*. |
 | `cosmic-ext-oumuamua-applet` | The panel button, listed as *Oumuamua* in *Settings → Desktop → Panel → Applets*. |
 
 Settings are stored with cosmic-config at `~/.config/cosmic/io.github.broly1.Oumuamua/v1/`:
@@ -67,6 +67,7 @@ Settings are stored with cosmic-config at `~/.config/cosmic/io.github.broly1.Oum
 | `font_size` | `13` | Font size of the app names (9–20); the rest of the text follows |
 | `recent` | `[]` | Recently launched desktop entry IDs, newest first |
 | `highlight_new_apps` | `true` | Mark newly installed apps and their category with a green dot |
+| `super_key` | `true` | Open the grid with the Super key (see below) |
 | `known_apps`, `new_apps`, `removed_apps` | | Kept by the launcher to find new apps; no need to edit |
 
 Categories come from each app's freedesktop.org `Categories=` key. Office and finance apps go to Productivity & Finance, graphics and development tools to Creativity, browsers, mail and chat to Social, games and media players to Entertainment, and system tools to Utilities. Everything else goes to Other.
@@ -96,17 +97,17 @@ Then add *Oumuamua* to your panel or dock, or run `cosmic-ext-oumuamua`.
 - `just check` runs clippy on the project to check for linter warnings
 - `just check-json` can be used by IDEs that support LSP
 
-## Open it with the Super (Windows) key
+## The Super (Windows) key
 
-COSMIC binds the Super key on its own to its launcher. To open Oumuamua instead, add this to `~/.config/cosmic/com.system76.CosmicSettings.Shortcuts/v1/custom` (create the file if it doesn't exist; keep any other entries already in it):
+Once the Oumuamua button is on a panel or the dock, the Super key opens Oumuamua instead of COSMIC's launcher, which stays on Super+/. The grid opens where the button opens it: centered, or against the panel when the button is attached to it. Pressing Super again closes it.
 
-```ron
-{
-    (modifiers: [Super]): Spawn("cosmic-ext-oumuamua"),
-}
-```
+Super goes back to COSMIC's launcher when you:
 
-Pressing Super again closes the grid. COSMIC's launcher stays available on Super+/. You can also add a custom shortcut for `cosmic-ext-oumuamua` in *Settings → Keyboard → Shortcuts*.
+- choose *Give the Super key back to COSMIC* in the ⋮ menu (*Open with the Super key* takes it again),
+- give Oumuamua a shortcut of your own in *Settings → Keyboard → Custom shortcuts*, running `cosmic-ext-oumuamua`,
+- remove the button from every panel, or uninstall Oumuamua.
+
+Oumuamua keeps the binding in COSMIC's own custom shortcuts, `~/.config/cosmic/com.system76.CosmicSettings.Shortcuts/v1/custom`, as `cosmic-ext-oumuamua super || cosmic-launcher`: with no button on any panel, or without Oumuamua, COSMIC's launcher opens. If you bound Super to something else yourself, Oumuamua leaves it alone.
 
 ## Translators
 

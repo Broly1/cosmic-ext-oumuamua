@@ -1083,6 +1083,7 @@ version = "0.7.1"
 dependencies = [
  "clap",
  "cosmic-launch",
+ "cosmic-settings-config",
  "dirs",
  "env_logger",
  "i18n-embed",

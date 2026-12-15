@@ -9,11 +9,16 @@
 //! The grid is never an applet popup: a popup gets the keyboard only after a
 //! click inside it, so typing wouldn't search right away. The launcher's
 //! layer surface gets the keyboard as soon as it opens.
+//!
+//! On a panel, the button also gives the Super key to Oumuamua unless that
+//! is turned off ([`oumuamua::shortcut`]).
 
 use cosmic::Element;
 use cosmic::app::{Core, Task};
+use cosmic::cosmic_config;
 use cosmic::iced::Subscription;
 use oumuamua::config::OumuamuaConfig;
+use oumuamua::shortcut::{self, CustomShortcuts};
 
 /// Run `cosmic-ext-oumuamua` (toggles the grid) and reap it in the
 /// background so no zombie processes pile up in the panel applet. `panel`
@@ -37,14 +42,20 @@ fn toggle_grid(panel: &str) {
 enum Message {
     Pressed,
     Config(OumuamuaConfig),
+    /// COSMIC's custom shortcuts changed.
+    Shortcuts(CustomShortcuts),
     Surface(cosmic::surface::Action<Message>),
 }
 
 struct Applet {
     core: Core,
+    helper: Option<cosmic_config::Config>,
     config: OumuamuaConfig,
     /// The panel this button is on (`COSMIC_PANEL_NAME`).
     panel: String,
+    /// COSMIC's custom shortcuts as last seen, to notice the user taking
+    /// the Super key back or giving Oumuamua a shortcut of its own.
+    shortcuts: Option<CustomShortcuts>,
 }
 
 impl cosmic::Application for Applet {
@@ -62,13 +73,18 @@ impl cosmic::Application for Applet {
     }
 
     fn init(core: Core, (): ()) -> (Self, Task<Message>) {
-        let (_, config) = OumuamuaConfig::load();
+        let (helper, config) = OumuamuaConfig::load();
         let panel = core.applet.panel_type.to_string();
+        // on a panel, the button takes the Super key unless turned off
+        let super_key = config.super_key;
+        std::thread::spawn(move || shortcut::sync(super_key));
         (
             Self {
                 core,
+                helper,
                 config,
                 panel,
+                shortcuts: None,
             },
             Task::none(),
         )
@@ -77,7 +93,30 @@ impl cosmic::Application for Applet {
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Pressed => toggle_grid(&self.panel),
-            Message::Config(config) => self.config = config,
+            Message::Config(config) => {
+                if config.super_key != self.config.super_key {
+                    shortcut::sync(config.super_key);
+                }
+                self.config = config;
+            }
+            Message::Shortcuts(now) => {
+                if let Some(before) = self.shortcuts.as_ref()
+                    && self.config.super_key
+                {
+                    // a new shortcut for Oumuamua, or Super taken back in
+                    // COSMIC Settings: Super goes back to COSMIC Launcher
+                    let new_shortcut = shortcut::other_shortcuts(&now.custom)
+                        .difference(&shortcut::other_shortcuts(&before.custom))
+                        .next()
+                        .is_some();
+                    let super_removed = shortcut::super_opens_oumuamua(&before.custom)
+                        && !shortcut::super_opens_oumuamua(&now.custom);
+                    if new_shortcut || super_removed {
+                        self.config.save_super_key(self.helper.as_ref(), false);
+                    }
+                }
+                self.shortcuts = Some(now);
+            }
             Message::Surface(a) => return cosmic::task::message(cosmic::Action::Surface(a)),
         }
         Task::none()
@@ -103,9 +142,14 @@ impl cosmic::Application for Applet {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        self.core
-            .watch_config::<OumuamuaConfig>(oumuamua::config::APP_ID)
-            .map(|u| Message::Config(u.config))
+        Subscription::batch([
+            self.core
+                .watch_config::<OumuamuaConfig>(oumuamua::config::APP_ID)
+                .map(|u| Message::Config(u.config)),
+            self.core
+                .watch_config::<CustomShortcuts>(shortcut::SHORTCUTS_ID)
+                .map(|u| Message::Shortcuts(u.config)),
+        ])
     }
 
     fn style(&self) -> Option<cosmic::iced::theme::Style> {

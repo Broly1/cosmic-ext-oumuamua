@@ -55,6 +55,9 @@ pub struct OumuamuaConfig {
     /// Apps uninstalled less than [`NEW_APP_SECS`] ago, with when they were
     /// last seen, so reinstalling one doesn't mark it as new.
     pub removed_apps: BTreeMap<String, u64>,
+    /// Open the grid with the Super key instead of COSMIC Launcher, which
+    /// then stays on Super+/ (see [`crate::shortcut`]).
+    pub super_key: bool,
 }
 
 /// How long a newly installed app stays marked, like Plasma: 3 days.
@@ -83,6 +86,7 @@ impl Default for OumuamuaConfig {
             known_apps: Vec::new(),
             new_apps: BTreeMap::new(),
             removed_apps: BTreeMap::new(),
+            super_key: true,
         }
     }
 }
@@ -196,6 +200,18 @@ impl OumuamuaConfig {
             log::error!("failed to save position: {e:?}");
         }
         self.panel_positions = panels;
+    }
+
+    /// Open the grid with the Super key or not, and make COSMIC's shortcuts
+    /// match.
+    pub fn save_super_key(&mut self, helper: Option<&cosmic_config::Config>, v: bool) {
+        if let Some(h) = helper
+            && let Err(e) = self.set_super_key(h, v)
+        {
+            log::error!("failed to save the Super key setting: {e:?}");
+        }
+        self.super_key = v;
+        crate::shortcut::sync(v);
     }
 
     pub fn toggle_highlight_new_apps(&mut self, helper: Option<&cosmic_config::Config>) {

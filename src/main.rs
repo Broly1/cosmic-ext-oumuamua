@@ -61,6 +61,10 @@ enum Cmd {
     },
     /// Close the grid if it is open
     Close,
+    /// Toggle the grid from the Super key: attached to the panel when the
+    /// panel's button opens it there. Fails when no panel holds the button,
+    /// so the shortcut can run COSMIC Launcher instead.
+    Super,
 }
 
 impl std::fmt::Display for Cmd {
@@ -220,6 +224,15 @@ impl Oumuamua {
         }
     }
 
+    /// The panel the Super key opens the grid against: the first one whose
+    /// button opens it attached.
+    fn super_attach(&self) -> Option<(String, Attach)> {
+        oumuamua::panels::button_panels()
+            .into_iter()
+            .find(|p| self.config.position_for(&p.config.name) == Position::Panel)
+            .map(|p| (p.config.name.clone(), Attach::new(&p)))
+    }
+
     fn toggle(&mut self, panel: Option<String>) -> Task<Message> {
         match self.state {
             State::Visible => self.hide(),
@@ -240,6 +253,23 @@ impl Oumuamua {
                         .map(|p| Attach::new(&p))
                 });
                 self.opened_from = panel;
+                self.show()
+            }
+            _ => Task::none(),
+        }
+    }
+
+    fn toggle_super(&mut self) -> Task<Message> {
+        match self.state {
+            State::Visible => self.hide(),
+            State::Hidden
+                if self
+                    .last_hide
+                    .is_none_or(|t| t.elapsed() > Duration::from_millis(150)) =>
+            {
+                let attach = self.super_attach();
+                self.opened_from = attach.as_ref().map(|(panel, _)| panel.clone());
+                self.attach = attach.map(|(_, a)| a);
                 self.show()
             }
             _ => Task::none(),
@@ -383,6 +413,11 @@ impl Oumuamua {
                 self.config.toggle_highlight_new_apps(self.helper.as_ref());
                 self.grid.apply_config(&self.config);
             }
+            Some(grid::Event::ToggleSuperKey) => {
+                let v = !self.config.super_key;
+                self.config.save_super_key(self.helper.as_ref(), v);
+                self.grid.apply_config(&self.config);
+            }
             Some(grid::Event::TextSize(step)) => {
                 self.config.step_font_size(self.helper.as_ref(), step);
                 log::debug!("font size step {step}: now {}", self.config.font_size);
@@ -499,6 +534,7 @@ impl cosmic::Application for Oumuamua {
         let task = match args.cmd {
             Some(Cmd::Close) => Task::none(),
             Some(Cmd::Toggle { panel }) => app.toggle(panel),
+            Some(Cmd::Super) => app.toggle_super(),
             None => app.show(),
         };
         let keep_alive = app.keep_alive_surface();
@@ -598,6 +634,7 @@ impl cosmic::Application for Oumuamua {
             {
                 Ok(Cmd::Close) => self.hide(),
                 Ok(Cmd::Toggle { panel }) => self.toggle(panel),
+                Ok(Cmd::Super) => self.toggle_super(),
                 Err(_) => Task::none(),
             },
             dbus_activation::Details::Open { .. } => Task::none(),
@@ -720,6 +757,11 @@ fn main() -> cosmic::iced::Result {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     oumuamua::i18n::init_from_desktop();
     let args = Args::parse();
+    // no panel holds the button: let the Super key's shortcut run COSMIC
+    // Launcher instead (see oumuamua::shortcut)
+    if matches!(args.cmd, Some(Cmd::Super)) && oumuamua::panels::button_panels().is_empty() {
+        std::process::exit(1);
+    }
     let settings = Settings::default()
         .antialiasing(true)
         .client_decorations(true)
