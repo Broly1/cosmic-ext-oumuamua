@@ -19,7 +19,7 @@ Um lançador de aplicativos em grade, com efeito de vidro fosco, para o desktop 
 Este é um projeto da comunidade. Ele não é afiliado nem endossado pela System76.
 
 - **Sempre centralizado.** Por padrão, a grade abre bem no meio da tela, não importa onde estejam o painel ou a dock.
-- **Ou preso ao painel.** O menu ⋮ no campo de busca transforma a grade em um popup preso ao botão do painel, como um menu Iniciar, e de volta. Com o botão à esquerda de um painel inferior, ela abre como o menu Iniciar do Windows 7.
+- **Ou preso ao painel.** O menu ⋮ no campo de busca leva a grade para junto do painel, ao lado do botão, como um menu Iniciar, e de volta. Nos dois casos, dá para começar a digitar assim que ela abre. Com o botão à esquerda de um painel inferior, ela abre como o menu Iniciar do Windows 7.
 - **Layout no estilo do AppGrid.** Um campo de busca, categorias (Produtividade e finanças, Utilitários, Social, Criatividade, Entretenimento, Outros), uma linha com os aplicativos usados recentemente e uma grade rolável com todos os aplicativos. Os nomes dos aplicativos ocupam até duas linhas, como no AppGrid do Plasma.
 - **Um campo de busca para tudo.** Digitar busca seus aplicativos e janelas abertas. Prefixos transformam o campo em outras ferramentas; digite `?` para ver todos:
 
@@ -38,9 +38,8 @@ Este é um projeto da comunidade. Ele não é afiliado nem endossado pela System
 - **Rápido pelo teclado.** Comece a digitar para buscar. As setas e o Tab movem a seleção, Enter abre, Alt+1…9 abre um resultado direto, Esc fecha e PgUp/PgDn pulam uma tela.
 - **Tamanho da fonte ajustável.** *Tamanho da fonte* no menu ⋮ vai de 9 a 20, como os botões de ajuste das Configurações do COSMIC. Todo o texto da grade, dos resultados e do menu acompanha, e as células crescem junto.
 - **Vidro que segue as configurações do seu desktop.** A grade usa as próprias configurações de vidro fosco do COSMIC (*Configurações → Área de trabalho → Aparência → Vidro fosco*):
-  - A grade centralizada segue a opção **Interface do sistema**.
-  - O popup do painel segue a opção **Miniaplicativos**.
-  - Os dois usam a intensidade do desfoque e a opacidade do vidro que você escolheu, e se atualizam na hora quando você as muda.
+  - Ela segue a opção **Interface do sistema**, centralizada ou presa ao painel.
+  - Ela usa a intensidade do desfoque e a opacidade do vidro que você escolheu, e se atualiza na hora quando você as muda.
 - **Opções de sessão e energia** no menu ⋮: Bloquear, Suspender, Encerrar sessão, Reiniciar e Desligar. Encerrar sessão, Reiniciar e Desligar pedem confirmação com o próprio diálogo do COSMIC.
 - **Cabe em qualquer idioma.** O menu ⋮ e as categorias se ajustam ao texto traduzido, então nada quebra linha, rola ou fica cortado.
 - **Traduzido** para português do Brasil, espanhol, francês e esperanto, com uma página Sobre (⋮ → *Sobre o Oumuamua*) que leva a este repositório.
@@ -51,7 +50,7 @@ Este é um projeto da comunidade. Ele não é afiliado nem endossado pela System
 
 | Executável | O que é |
 |---|---|
-| `cosmic-ext-oumuamua` | O lançador centralizado. Roda em uma única instância: executá-lo de novo abre ou fecha a grade. Associe-o a uma tecla em *Configurações → Teclado → Atalhos personalizados*. |
+| `cosmic-ext-oumuamua` | A grade. Roda em uma única instância: executá-lo de novo abre ou fecha a grade. A tecla Super o abre (veja abaixo); você também pode associá-lo a uma tecla em *Configurações → Teclado → Atalhos personalizados*. |
 | `cosmic-ext-oumuamua-applet` | O botão do painel, listado como *Oumuamua* em *Configurações → Área de trabalho → Painel → Miniaplicativos*. |
 
 As configurações ficam salvas pelo cosmic-config em `~/.config/cosmic/io.github.broly1.Oumuamua/v1/`:
@@ -65,6 +64,7 @@ As configurações ficam salvas pelo cosmic-config em `~/.config/cosmic/io.githu
 | `symbolic_icon` | `false` | Usar o ícone monocromático no painel |
 | `font_size` | `13` | Tamanho da fonte dos nomes dos aplicativos (9–20); o resto do texto acompanha |
 | `recent` | `[]` | IDs dos aplicativos abertos recentemente, do mais novo ao mais antigo |
+| `super_key` | `true` | Abrir a grade com a tecla Super (veja abaixo) |
 
 As categorias vêm da chave `Categories=` de cada aplicativo (padrão freedesktop.org). Aplicativos de escritório e finanças vão para Produtividade e finanças, ferramentas de gráficos e desenvolvimento para Criatividade, navegadores, e-mail e chat para Social, jogos e players de mídia para Entretenimento, e ferramentas do sistema para Utilitários. O resto vai para Outros.
 
@@ -93,17 +93,17 @@ Depois adicione o *Oumuamua* ao painel ou à dock, ou execute `cosmic-ext-oumuam
 - `just check` roda o clippy no projeto para procurar avisos do linter
 - `just check-json` pode ser usado por IDEs com suporte a LSP
 
-## Abrir com a tecla Super (Windows)
+## A tecla Super (Windows)
 
-O COSMIC associa a tecla Super sozinha ao seu próprio lançador. Para abrir o Oumuamua no lugar dele, adicione isto a `~/.config/cosmic/com.system76.CosmicSettings.Shortcuts/v1/custom` (crie o arquivo se ele não existir; mantenha as outras entradas que já estiverem nele):
+Quando o botão do Oumuamua está em um painel ou na dock, a tecla Super abre o Oumuamua no lugar do lançador do COSMIC, que continua em Super+/. A grade abre onde o botão a abre: centralizada, ou junto do painel quando o botão está preso a ele. Apertar Super de novo fecha a grade.
 
-```ron
-{
-    (modifiers: [Super]): Spawn("cosmic-ext-oumuamua"),
-}
-```
+A tecla Super volta para o lançador do COSMIC quando você:
 
-Apertar Super de novo fecha a grade. O lançador do COSMIC continua disponível em Super+/. Você também pode criar um atalho personalizado para `cosmic-ext-oumuamua` em *Configurações → Teclado → Atalhos*.
+- escolhe *Devolver a tecla Super ao COSMIC* no menu ⋮ (*Abrir com a tecla Super* a pega de volta),
+- cria um atalho próprio para o Oumuamua em *Configurações → Teclado → Atalhos personalizados*, executando `cosmic-ext-oumuamua`,
+- tira o botão de todos os painéis, ou desinstala o Oumuamua.
+
+O Oumuamua guarda o atalho nos próprios atalhos personalizados do COSMIC, `~/.config/cosmic/com.system76.CosmicSettings.Shortcuts/v1/custom`, como `cosmic-ext-oumuamua super || cosmic-launcher`: sem botão em nenhum painel, ou sem o Oumuamua, o lançador do COSMIC abre. Se você mesmo associou a tecla Super a outra coisa, o Oumuamua não mexe nela.
 
 ## Tradutores
 
