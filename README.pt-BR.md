@@ -43,7 +43,7 @@ Este é um projeto da comunidade. Ele não é afiliado nem endossado pela System
 - **Opções de sessão e energia** no menu ⋮: Bloquear, Suspender, Encerrar sessão, Reiniciar e Desligar. Encerrar sessão, Reiniciar e Desligar pedem confirmação com o próprio diálogo do COSMIC.
 - **Cabe em qualquer idioma.** O menu ⋮ e as categorias se ajustam ao texto traduzido, então nada quebra linha, rola ou fica cortado.
 - **Traduzido** para português do Brasil, espanhol, francês e esperanto, com uma página Sobre (⋮ → *Sobre o Oumuamua*) que leva a este repositório.
-- **Ícone próprio.** Uma escotilha com um planeta e um foguete, inspirada na arte do instalador do Pop!_OS. Vem colorido, para um painel inferior no estilo do Windows ou para a dock, ou monocromático, para combinar com os outros ícones do painel superior (troque no menu ⋮).
+- **Ícone próprio.** Uma cópia em miniatura do lançador: uma caixa de busca sobre uma grade de aplicativos, recortada num fundo quadrado ou redondo na cor do texto do painel, como os outros ícones do painel: branco no tema escuro, preto no tema claro. Vem colorido, para um painel inferior no estilo do Windows ou para a dock, ou monocromático, para combinar com os outros ícones do painel superior (troque os dois no menu ⋮).
 - **Funciona junto com o lançador do COSMIC.** O Oumuamua tem seus próprios plugins e configurações, e não substitui nem altera o Lançador nem a Biblioteca de aplicativos do COSMIC.
 
 ## Componentes
@@ -62,6 +62,7 @@ As configurações ficam salvas pelo cosmic-config em `~/.config/cosmic/io.githu
 | `rows` | `4` | Linhas visíveis de uma vez (o resto rola) |
 | `icon_size` | `52` | Tamanho dos ícones em pixels (32–128) |
 | `symbolic_icon` | `false` | Usar o ícone monocromático no painel |
+| `round_icon` | `false` | Desenhar o ícone do painel num fundo redondo |
 | `font_size` | `13` | Tamanho da fonte dos nomes dos aplicativos (9–20); o resto do texto acompanha |
 | `recent` | `[]` | IDs dos aplicativos abertos recentemente, do mais novo ao mais antigo |
 | `super_key` | `true` | Abrir a grade com a tecla Super (veja abaixo) |

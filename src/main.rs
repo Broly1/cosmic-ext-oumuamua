@@ -420,6 +420,10 @@ impl Oumuamua {
                 self.config.toggle_symbolic_icon(self.helper.as_ref());
                 self.grid.apply_config(&self.config);
             }
+            Some(grid::Event::ToggleIconShape) => {
+                self.config.toggle_round_icon(self.helper.as_ref());
+                self.grid.apply_config(&self.config);
+            }
             Some(grid::Event::ToggleNewDots) => {
                 self.config.toggle_highlight_new_apps(self.helper.as_ref());
                 self.grid.apply_config(&self.config);

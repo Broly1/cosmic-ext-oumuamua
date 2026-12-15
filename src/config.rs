@@ -41,6 +41,9 @@ pub struct OumuamuaConfig {
     pub font_size: u16,
     /// Use the monochrome (theme-tinted) panel icon instead of the colored one.
     pub symbolic_icon: bool,
+    /// Draw the app's own panel icon on a round tile instead of a rounded
+    /// square.
+    pub round_icon: bool,
     /// Desktop-entry IDs of recently launched apps, most recent first.
     pub recent: Vec<String>,
     /// Mark newly installed apps, and the categories they went to, with a
@@ -81,6 +84,7 @@ impl Default for OumuamuaConfig {
             icon_size: 52,
             font_size: DEFAULT_FONT_SIZE,
             symbolic_icon: false,
+            round_icon: false,
             recent: Vec::new(),
             highlight_new_apps: true,
             known_apps: Vec::new(),
@@ -144,6 +148,16 @@ impl OumuamuaConfig {
             log::error!("failed to save icon style: {e:?}");
         }
         self.symbolic_icon = v;
+    }
+
+    pub fn toggle_round_icon(&mut self, helper: Option<&cosmic_config::Config>) {
+        let v = !self.round_icon;
+        if let Some(h) = helper
+            && let Err(e) = self.set_round_icon(h, v)
+        {
+            log::error!("failed to save icon shape: {e:?}");
+        }
+        self.round_icon = v;
     }
 
     /// The font size one step larger (`step` > 0) or smaller, kept within

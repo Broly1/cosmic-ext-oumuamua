@@ -16,7 +16,7 @@
 use cosmic::Element;
 use cosmic::app::{Core, Task};
 use cosmic::cosmic_config;
-use cosmic::iced::Subscription;
+use cosmic::iced::{Length, Subscription};
 use oumuamua::config::OumuamuaConfig;
 use oumuamua::shortcut::{self, CustomShortcuts};
 
@@ -123,10 +123,21 @@ impl cosmic::Application for Applet {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        let btn = self
-            .core
-            .applet
-            .icon_button_from_handle(oumuamua::launcher_icon(self.config.symbolic_icon))
+        // `icon_button_from_handle`, plus the panel's text color on the app's
+        // own single-color icon (the theme-style icons keep their colors)
+        let applet = &self.core.applet;
+        let (w, h) = applet.suggested_size(false);
+        let mut icon = cosmic::widget::icon(oumuamua::launcher_icon(
+            self.config.symbolic_icon,
+            self.config.round_icon,
+        ))
+        .width(Length::Fixed(f32::from(w)))
+        .height(Length::Fixed(f32::from(h)));
+        if !self.config.symbolic_icon {
+            icon = icon.class(oumuamua::tint());
+        }
+        let btn = applet
+            .button_from_element(icon, false)
             .on_press(Message::Pressed);
         Element::from(self.core.applet.applet_tooltip::<Message>(
             btn,

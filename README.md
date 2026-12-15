@@ -44,7 +44,7 @@ This is a community project. It is not affiliated with or endorsed by System76.
 - **Session and power options** in the ⋮ menu: Lock, Suspend, Log out, Restart and Shut down. Log out, Restart and Shut down ask for confirmation with COSMIC's own dialog.
 - **Fits every language.** The ⋮ menu and the category chips size themselves to the translated text, so nothing wraps, scrolls or gets cut off.
 - **Translated** into Brazilian Portuguese, Spanish, French and Esperanto, with an About page (⋮ → *About Oumuamua*) that links to this repository.
-- **Its own icon.** A porthole with a planet and a rocket, inspired by the Pop!_OS installer artwork. It comes in color for a Windows-style bottom panel or dock, or in monochrome to match the other top-panel icons (switch it in the ⋮ menu).
+- **Its own icon.** A tiny copy of the launcher: a search box over a grid of apps, cut out of a square or round tile in the panel's text color, like the panel's other icons: white on a dark theme, black on a light one. It comes in color for a Windows-style bottom panel or dock, or in monochrome to match the other top-panel icons (switch both in the ⋮ menu).
 - **Works alongside COSMIC's launcher.** Oumuamua has its own plugins and settings, and doesn't replace or change COSMIC Launcher or the App Library.
 
 ## Components
@@ -64,6 +64,7 @@ Settings are stored with cosmic-config at `~/.config/cosmic/io.github.broly1.Oum
 | `rows` | `4` | Rows visible at once (the rest scrolls) |
 | `icon_size` | `52` | Icon size in pixels (32–128) |
 | `symbolic_icon` | `false` | Use the monochrome panel icon |
+| `round_icon` | `false` | Draw the panel icon on a round tile |
 | `font_size` | `13` | Font size of the app names (9–20); the rest of the text follows |
 | `recent` | `[]` | Recently launched desktop entry IDs, newest first |
 | `highlight_new_apps` | `true` | Mark newly installed apps and their category with a green dot |

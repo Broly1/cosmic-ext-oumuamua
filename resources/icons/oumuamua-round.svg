@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Oumuamua icon, circle tile: a tiny copy of the launcher, a search bar
+       over a grid of apps, cut out of the tile. One color, like a symbolic
+       icon: the applet paints it in the panel's text color, the same as the
+       accessibility and other panel icons. The panel draws applets down to
+       2 px above the bottom of their icon box, so the art stays in y 0..60,
+       centred on the panel. GPL-3.0-only -->
+  <g transform="translate(32 30) scale(0.9524) translate(-32 -31.5)">
+    <mask id="cut" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <circle cx="32" cy="31.5" r="31.5" fill="#fff"/>
+      <rect x="13" y="10" width="38" height="9" rx="4.5" fill="#000"/>
+      <circle cx="18" cy="31.5" r="5.5" fill="#000"/>
+      <circle cx="32" cy="31.5" r="5.5" fill="#000"/>
+      <circle cx="46" cy="31.5" r="5.5" fill="#000"/>
+      <circle cx="18" cy="45.5" r="5.5" fill="#000"/>
+      <circle cx="32" cy="45.5" r="5.5" fill="#000"/>
+      <circle cx="46" cy="45.5" r="5.5" fill="#000"/>
+    </mask>
+    <circle cx="32" cy="31.5" r="31.5" fill="#f5f5f5" mask="url(#cut)"/>
+    <circle cx="18.0" cy="14.2" r="1.9" fill="none" stroke="#f5f5f5" stroke-width="1.1"/>
+    <path d="M19.35 15.55 L20.9 17.10" stroke="#f5f5f5" stroke-width="1.1" stroke-linecap="round"/>
+  </g>
+</svg>

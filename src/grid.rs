@@ -107,6 +107,7 @@ pub enum Msg {
     TogglePosition,
     ClearRecent,
     ToggleIcon,
+    ToggleIconShape,
     ToggleNewDots,
     ToggleSuperKey,
     /// Text size one step larger (+1) or smaller (-1).
@@ -201,6 +202,7 @@ pub enum Event {
     TogglePosition,
     ClearRecent,
     ToggleIcon,
+    ToggleIconShape,
     ToggleNewDots,
     ToggleSuperKey,
     /// Text size one step larger (+1) or smaller (-1); the owner saves it.
@@ -267,6 +269,8 @@ pub struct Grid {
     /// Showing the About page instead of the apps.
     about: bool,
     symbolic_icon: bool,
+    /// The colored icon has a round tile.
+    round_icon: bool,
     /// Marking newly installed apps is on.
     highlight_new: bool,
     /// The Super key opens the grid.
@@ -317,6 +321,7 @@ impl Grid {
             pinned: Vec::new(),
             about: false,
             symbolic_icon: false,
+            round_icon: false,
             highlight_new: true,
             super_key: true,
             new_ids: Vec::new(),
@@ -331,6 +336,7 @@ impl Grid {
         self.visible_rows = config.rows.clamp(2, 8) as usize;
         self.icon_size = config.icon_size.clamp(32, 128);
         self.symbolic_icon = config.symbolic_icon;
+        self.round_icon = config.round_icon;
         self.highlight_new = config.highlight_new_apps;
         self.super_key = config.super_key;
         let new_ids: Vec<String> = if config.highlight_new_apps {
@@ -789,6 +795,10 @@ impl Grid {
                 self.menu_open = false;
                 return Some(Event::ToggleIcon);
             }
+            Msg::ToggleIconShape => {
+                self.menu_open = false;
+                return Some(Event::ToggleIconShape);
+            }
             Msg::ToggleSuperKey => {
                 self.menu_open = false;
                 return Some(Event::ToggleSuperKey);
@@ -885,6 +895,11 @@ impl Grid {
             } else {
                 crate::fl!("theme-icon")
             };
+            let shape_label = if self.round_icon {
+                crate::fl!("square-icon")
+            } else {
+                crate::fl!("round-icon")
+            };
             let new_dots_label = if self.highlight_new {
                 crate::fl!("hide-new-dots")
             } else {
@@ -899,6 +914,7 @@ impl Grid {
             let mut entries: Vec<(&'static str, String, Msg)> = vec![
                 (move_icon, move_label, Msg::TogglePosition),
                 ("image-x-generic-symbolic", icon_label, Msg::ToggleIcon),
+                ("view-app-grid-symbolic", shape_label, Msg::ToggleIconShape),
                 ("starred-symbolic", new_dots_label, Msg::ToggleNewDots),
                 (
                     "input-keyboard-symbolic",
@@ -931,7 +947,7 @@ impl Grid {
                 longest + MENU_ICON + MENU_ICON_GAP + 2.0 * MENU_ITEM_PAD + 2.0 * 4.0 + 12.0;
 
             // the entries before the power actions
-            const SETTINGS: usize = 5;
+            const SETTINGS: usize = 6;
             let mut items: Vec<Element<'_, Msg>> = Vec::with_capacity(entries.len() + 2);
             for (i, (icon_name, label, msg)) in entries.into_iter().enumerate() {
                 // dividers before the power actions and before About
@@ -1076,7 +1092,8 @@ impl Grid {
         ]
         .spacing(8);
         let content = column![
-            icon::icon(crate::launcher_icon(false))
+            icon::icon(crate::launcher_icon(false, self.round_icon))
+                .class(crate::tint())
                 .width(Length::Fixed(72.0))
                 .height(Length::Fixed(72.0)),
             text("Oumuamua").size(22),

@@ -27,9 +27,14 @@ pub fn open_url(url: &str) {
     }
 }
 
-/// Colored launcher icon (porthole, planet, rocket).
+/// Launcher icon, a tiny copy of the launcher (a search bar over a grid of
+/// apps, cut out of a rounded-square tile). One color: it is painted in the
+/// panel's text color ([`tint`]), like the panel's symbolic icons.
 pub const ICON_COLOR_SVG: &[u8] =
     include_bytes!("../resources/icons/hicolor/scalable/apps/io.github.broly1.Oumuamua.svg");
+/// The same icon on a round tile.
+pub const ICON_ROUND_SVG: &[u8] = include_bytes!("../resources/icons/oumuamua-round.svg");
+
 /// Grey-disc variant in the style of the COSMIC "Universe" icon themes (same
 /// disc, outline and accent as their Launcher button). Its blue accent is
 /// swapped for the accent of the Universe variant in use.
@@ -58,13 +63,19 @@ static UNIVERSE_ICONS: std::sync::LazyLock<Vec<(&'static str, Vec<u8>)>> =
             .collect()
     });
 
-/// Panel icon. The colored one is the app's own art. The theme-matching one
-/// follows the icon theme, like the Launcher button beside it: the grey disc
-/// in its accent colour under a Universe theme, and the flat COSMIC-style
-/// icon under any other theme (those use COSMIC's own Launcher art).
-pub fn launcher_icon(theme_style: bool) -> cosmic::widget::icon::Handle {
+/// Panel icon. The app's own one is a single-color shape on a square or
+/// `round` tile, to be drawn with [`tint`]. The theme-matching one follows
+/// the icon theme, like the Launcher button beside it: the grey disc in its
+/// accent colour under a Universe theme, and the flat COSMIC-style icon under
+/// any other theme (those use COSMIC's own Launcher art).
+pub fn launcher_icon(theme_style: bool, round: bool) -> cosmic::widget::icon::Handle {
     if !theme_style {
-        return cosmic::widget::icon::from_svg_bytes(ICON_COLOR_SVG);
+        let bytes = if round {
+            ICON_ROUND_SVG
+        } else {
+            ICON_COLOR_SVG
+        };
+        return cosmic::widget::icon::from_svg_bytes(bytes);
     }
     let theme = cosmic::icon_theme::default();
     if let Some(variant) = theme.strip_prefix("Universe - ") {
@@ -78,6 +89,16 @@ pub fn launcher_icon(theme_style: bool) -> cosmic::widget::icon::Handle {
         return cosmic::widget::icon::from_svg_bytes(bytes);
     }
     cosmic::widget::icon::from_svg_bytes(ICON_COSMIC_SVG)
+}
+
+/// Paints the app's own single-color icon in the panel's text color, the
+/// way libcosmic paints symbolic applet icons (accessibility, network, …):
+/// near-white on a dark theme, near-black on a light one.
+#[must_use]
+pub fn tint() -> cosmic::theme::Svg {
+    cosmic::theme::Svg::Custom(std::rc::Rc::new(|theme| cosmic::iced::widget::svg::Style {
+        color: Some(theme.cosmic().background(theme.transparent).on.into()),
+    }))
 }
 
 /// Corner radius of the glass panel, the same one COSMIC uses for system
