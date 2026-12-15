@@ -122,6 +122,9 @@ struct Oumuamua {
     /// Output size reported when the full-screen surface opened.
     size: Size,
     last_hide: Option<Instant>,
+    /// When the grid last closed because it lost the keyboard, as it does
+    /// when the panel button is clicked to close it ([`Self::may_open`]).
+    unfocus_hide: Option<Instant>,
     /// The invisible surface that stays open while the grid is hidden
     /// ([`Self::keep_alive_surface`]); `None` once the compositor closed it.
     keep_alive: Option<SurfaceId>,
@@ -147,6 +150,11 @@ struct Attach {
     /// The panel's distance from the screen edges.
     margin: f32,
 }
+
+/// How long after the grid closed on losing the keyboard a toggle still
+/// counts as part of that close ([`Oumuamua::may_open`]): a click's press
+/// and release, then starting a process and a D-Bus call.
+const UNFOCUS_CLOSE_MS: u64 = 600;
 
 /// Gap between the grid and the panel or screen edge, as applet popups have.
 const ATTACH_GAP: f32 = 4.0;
@@ -233,14 +241,21 @@ impl Oumuamua {
             .map(|p| (p.config.name.clone(), Attach::new(&p)))
     }
 
+    /// Whether a toggle may open the grid, rather than being the second half
+    /// of a close. Clicking the panel button while the grid is open first
+    /// takes the keyboard from it, which closes it; the button's toggle then
+    /// arrives once its `cosmic-ext-oumuamua` process has started, often
+    /// more than 150 ms later, and must not open it again.
+    fn may_open(&self) -> bool {
+        let since =
+            |t: Option<Instant>, ms| t.is_none_or(|t| t.elapsed() > Duration::from_millis(ms));
+        since(self.last_hide, 150) && since(self.unfocus_hide, UNFOCUS_CLOSE_MS)
+    }
+
     fn toggle(&mut self, panel: Option<String>) -> Task<Message> {
         match self.state {
             State::Visible => self.hide(),
-            State::Hidden
-                if self
-                    .last_hide
-                    .is_none_or(|t| t.elapsed() > Duration::from_millis(150)) =>
-            {
+            State::Hidden if self.may_open() => {
                 // where this panel's button opens the grid
                 self.attach = panel.as_deref().and_then(|name| {
                     (self.config.position_for(name) == Position::Panel)
@@ -262,11 +277,7 @@ impl Oumuamua {
     fn toggle_super(&mut self) -> Task<Message> {
         match self.state {
             State::Visible => self.hide(),
-            State::Hidden
-                if self
-                    .last_hide
-                    .is_none_or(|t| t.elapsed() > Duration::from_millis(150)) =>
-            {
+            State::Hidden if self.may_open() => {
                 let attach = self.super_attach();
                 self.opened_from = attach.as_ref().map(|(panel, _)| panel.clone());
                 self.attach = attach.map(|(_, a)| a);
@@ -525,6 +536,7 @@ impl cosmic::Application for Oumuamua {
             state: State::Hidden,
             size: Size::new(1920.0, 1080.0),
             last_hide: None,
+            unfocus_hide: None,
             keep_alive: None,
             opened_from: None,
             output_scales: HashMap::new(),
@@ -596,6 +608,7 @@ impl cosmic::Application for Oumuamua {
             Message::Layer(ev, id) if id == SurfaceId::RESERVED => match ev {
                 wayland::LayerEvent::Focused => return text_input::focus(SEARCH_ID.clone()),
                 wayland::LayerEvent::Unfocused if self.state == State::Visible => {
+                    self.unfocus_hide = Some(Instant::now());
                     return self.hide();
                 }
                 _ => {}
