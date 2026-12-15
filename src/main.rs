@@ -259,6 +259,78 @@ impl Oumuamua {
         ))
     }
 
+    /// Handle a grid message.
+    fn grid_update(&mut self, msg: grid::Msg) -> Task<Message> {
+        match self.grid.update(msg) {
+            Some(grid::Event::Launch(app)) => {
+                return request_token(
+                    Some(<Self as cosmic::Application>::APP_ID.to_string()),
+                    Some(SurfaceId::RESERVED),
+                )
+                .map(move |token| cosmic::Action::App(Message::Launch(app.clone(), token)));
+            }
+            Some(grid::Event::Action(action)) => {
+                // the clipboard is written while the surface still has
+                // focus, then the grid closes
+                if let oumuamua::plugins::Action::Copy(text) = action {
+                    if oumuamua::clipboard::copy(text.clone()) {
+                        return self.hide();
+                    }
+                    // no data-control protocol: libcosmic's clipboard
+                    // only lasts while the grid is open, so stay open
+                    return cosmic::iced::clipboard::write(text);
+                }
+                oumuamua::plugins::perform(&action);
+                return self.hide();
+            }
+            Some(grid::Event::ToggleIcon) => {
+                self.config.toggle_symbolic_icon(self.helper.as_ref());
+                self.grid.apply_config(&self.config);
+            }
+            Some(grid::Event::ToggleNewDots) => {
+                self.config.toggle_highlight_new_apps(self.helper.as_ref());
+                self.grid.apply_config(&self.config);
+            }
+            Some(grid::Event::TextSize(step)) => {
+                self.config.step_font_size(self.helper.as_ref(), step);
+                log::debug!("font size step {step}: now {}", self.config.font_size);
+                self.grid.apply_config(&self.config);
+                // the grid changed size: re-centre it
+                if self.state == State::Visible {
+                    return set_padding::<()>(SurfaceId::RESERVED, self.padding()).discard();
+                }
+            }
+            Some(grid::Event::ClearRecent) => {
+                self.config.clear_recent(self.helper.as_ref());
+                self.grid.apply_config(&self.config);
+            }
+            Some(grid::Event::Task(task)) => {
+                return task.map(|m| cosmic::Action::App(Message::Grid(m)));
+            }
+            Some(grid::Event::OpenUrl(url)) => {
+                oumuamua::open_url(url);
+                return self.hide();
+            }
+            Some(grid::Event::Power(p)) => {
+                p.run();
+                return self.hide();
+            }
+            Some(grid::Event::Close) => return self.hide(),
+            Some(grid::Event::TogglePosition) => {
+                // the panel applet watches this setting and takes over;
+                // opened some other way, every panel's button does
+                self.config.save_position(
+                    self.helper.as_ref(),
+                    self.opened_from.as_deref(),
+                    Position::Panel,
+                );
+                return self.hide();
+            }
+            None => {}
+        }
+        Task::none()
+    }
+
     fn hide(&mut self) -> Task<Message> {
         if self.state == State::Hidden {
             return Task::none();
@@ -337,73 +409,18 @@ impl cosmic::Application for Oumuamua {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Grid(msg) => match self.grid.update(msg) {
-                Some(grid::Event::Launch(app)) => {
-                    return request_token(
-                        Some(Self::APP_ID.to_string()),
-                        Some(SurfaceId::RESERVED),
-                    )
-                    .map(move |token| cosmic::Action::App(Message::Launch(app.clone(), token)));
+            Message::Grid(msg) => {
+                // Starting or ending a search swaps the search field's
+                // trailing slot (menu button / clear button), and the field
+                // loses focus with it: give it back, or only the first
+                // letter typed would land.
+                let searching = self.grid.searching();
+                let task = self.grid_update(msg);
+                if self.grid.searching() != searching && self.state == State::Visible {
+                    return Task::batch([task, text_input::focus(SEARCH_ID.clone())]);
                 }
-                Some(grid::Event::Action(action)) => {
-                    // the clipboard is written while the surface still has
-                    // focus, then the grid closes
-                    if let oumuamua::plugins::Action::Copy(text) = action {
-                        if oumuamua::clipboard::copy(text.clone()) {
-                            return self.hide();
-                        }
-                        // no data-control protocol: libcosmic's clipboard
-                        // only lasts while the grid is open, so stay open
-                        return cosmic::iced::clipboard::write(text);
-                    }
-                    oumuamua::plugins::perform(&action);
-                    return self.hide();
-                }
-                Some(grid::Event::ToggleIcon) => {
-                    self.config.toggle_symbolic_icon(self.helper.as_ref());
-                    self.grid.apply_config(&self.config);
-                }
-                Some(grid::Event::ToggleNewDots) => {
-                    self.config.toggle_highlight_new_apps(self.helper.as_ref());
-                    self.grid.apply_config(&self.config);
-                }
-                Some(grid::Event::TextSize(step)) => {
-                    self.config.step_font_size(self.helper.as_ref(), step);
-                    log::debug!("font size step {step}: now {}", self.config.font_size);
-                    self.grid.apply_config(&self.config);
-                    // the grid changed size: re-centre it
-                    if self.state == State::Visible {
-                        return set_padding::<()>(SurfaceId::RESERVED, self.padding()).discard();
-                    }
-                }
-                Some(grid::Event::ClearRecent) => {
-                    self.config.clear_recent(self.helper.as_ref());
-                    self.grid.apply_config(&self.config);
-                }
-                Some(grid::Event::Task(task)) => {
-                    return task.map(|m| cosmic::Action::App(Message::Grid(m)));
-                }
-                Some(grid::Event::OpenUrl(url)) => {
-                    oumuamua::open_url(url);
-                    return self.hide();
-                }
-                Some(grid::Event::Power(p)) => {
-                    p.run();
-                    return self.hide();
-                }
-                Some(grid::Event::Close) => return self.hide(),
-                Some(grid::Event::TogglePosition) => {
-                    // the panel applet watches this setting and takes over;
-                    // opened some other way, every panel's button does
-                    self.config.save_position(
-                        self.helper.as_ref(),
-                        self.opened_from.as_deref(),
-                        Position::Panel,
-                    );
-                    return self.hide();
-                }
-                None => {}
-            },
+                return task;
+            }
             Message::Launch(app, token) => {
                 self.config.record_launch(self.helper.as_ref(), app.id());
                 self.config.opened_app(self.helper.as_ref(), app.id());

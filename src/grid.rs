@@ -490,7 +490,9 @@ impl Grid {
     /// Typing switches the grid to a results list, like Plasma's `AppGrid`:
     /// the category chips hide and apps and plugin results are listed in
     /// sections.
-    fn searching(&self) -> bool {
+    /// A search is under way (the results list shows instead of the grid).
+    #[must_use]
+    pub fn searching(&self) -> bool {
         !self.query.trim().is_empty()
     }
 
