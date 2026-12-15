@@ -70,14 +70,18 @@ As categorias vêm da chave `Categories=` de cada aplicativo (padrão freedeskto
 
 ## Instalação
 
-Um [justfile](./justfile) está incluído para o executor de comandos [casey/just][just]. Você precisa do Rust 1.90 ou mais novo e das dependências de compilação da libcosmic. No Pop!_OS / Ubuntu:
+Um [justfile](./justfile) está incluído para o executor de comandos [casey/just][just]. Você precisa do Rust 1.90 ou mais novo (`cargo` e `rustc`) e das dependências de compilação da libcosmic. No Pop!_OS / Ubuntu:
 
 ```sh
-sudo apt install build-essential pkg-config just cmake libxkbcommon-dev libwayland-dev \
+sudo apt install cargo rustc build-essential pkg-config just cmake libxkbcommon-dev libwayland-dev \
   libexpat1-dev libfontconfig-dev libfreetype-dev libegl-dev libdbus-1-dev
+git clone https://github.com/Broly1/cosmic-ext-oumuamua.git   # ou, para atualizar: git pull
+cd cosmic-ext-oumuamua
 just
 sudo just install
 ```
+
+Confira a versão do Rust com `rustc --version`. Se for anterior à 1.90 (versões mais antigas, como o Pop!_OS 24.04, trazem uma mais velha), remova os pacotes `cargo rustc` e instale o Rust com o [rustup][rustup]. Sem o Rust, o `just` para com `cargo: not found`.
 
 Depois adicione o *Oumuamua* ao painel ou à dock, ou execute `cosmic-ext-oumuamua`.
 
