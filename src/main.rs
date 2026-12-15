@@ -332,6 +332,14 @@ impl Oumuamua {
         });
         // attached: clear of panels that reserve their space, like a popup
         let exclusive_zone = if self.attach.is_some() { 0 } else { -1 };
+        // Attached, it shares the panel's layer, so the panel's own popups
+        // (app names on hover) still show above it; on the overlay layer they
+        // were hidden behind the grid. Centered, it covers everything.
+        let layer = if self.attach.is_some() {
+            Layer::Top
+        } else {
+            Layer::Overlay
+        };
         self.grid.set_pixel_scale(self.pixel_scale());
         self.grid.reset();
         self.config.track_apps(
@@ -351,7 +359,7 @@ impl Oumuamua {
             },
             move |_: &mut Oumuamua| SctkLayerSurfaceSettings {
                 id: SurfaceId::RESERVED,
-                layer: Layer::Overlay,
+                layer,
                 keyboard_interactivity: KeyboardInteractivity::Exclusive,
                 anchor: Anchor::all(),
                 exclusive_zone,
