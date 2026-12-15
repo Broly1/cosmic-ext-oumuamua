@@ -280,6 +280,11 @@ pub struct Grid {
 }
 
 impl Grid {
+    /// Show the grid in `mode` (decides the menu wording).
+    pub fn set_mode(&mut self, mode: Position) {
+        self.mode = mode;
+    }
+
     #[must_use]
     pub fn new(mode: Position) -> Self {
         Self {

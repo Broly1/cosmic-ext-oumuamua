@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use clap::Parser;
 use cosmic::app::{Core, CosmicFlags, Settings, Task};
+use cosmic::applet::cosmic_panel_config::PanelAnchor;
 use cosmic::cctk::sctk::output::OutputInfo;
 use cosmic::cctk::sctk::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
 use cosmic::cctk::wayland_client::protocol::wl_output::WlOutput;
@@ -39,6 +40,7 @@ use cosmic::widget::{container, mouse_area, text_input};
 use cosmic::{Element, dbus_activation};
 use oumuamua::config::{OumuamuaConfig, Position};
 use oumuamua::grid::{self, Grid, SEARCH_ID};
+use oumuamua::panels::{ButtonPanel, Section};
 use serde::{Deserialize, Serialize};
 
 #[derive(Parser, Debug, Clone, Serialize, Deserialize)]
@@ -123,6 +125,58 @@ struct Oumuamua {
     opened_from: Option<String>,
     /// Each output's scale, `None` while unknown.
     output_scales: HashMap<WlOutput, Option<f32>>,
+    /// Where the grid sits against a panel, when opened where the panel's
+    /// button opens it attached; `None` when centered.
+    attach: Option<Attach>,
+}
+
+/// The grid placed against a panel, near its button, like a popup of the
+/// button. It is not one: a popup gets the keyboard only after a click
+/// inside it, so typing wouldn't search right away.
+#[derive(Debug, Clone, Copy)]
+struct Attach {
+    anchor: PanelAnchor,
+    section: Section,
+    /// Room for the panel when it doesn't reserve its space (autohide);
+    /// otherwise the compositor already keeps the surface clear of it.
+    panel_room: f32,
+    /// The panel's distance from the screen edges.
+    margin: f32,
+}
+
+/// Gap between the grid and the panel or screen edge, as applet popups have.
+const ATTACH_GAP: f32 = 4.0;
+
+impl Attach {
+    fn new(panel: &ButtonPanel) -> Self {
+        let config = &panel.config;
+        let margin = f32::from(config.margin);
+        #[allow(clippy::cast_precision_loss)] // small pixel sizes
+        let thickness = config.size.get_applet_icon_size_with_padding(false) as f32 + 8.0;
+        Self {
+            anchor: config.anchor,
+            section: panel.section,
+            panel_room: if config.exclusive_zone() {
+                0.0
+            } else {
+                thickness + margin
+            },
+            margin,
+        }
+    }
+
+    /// Space before the grid, across and along the panel, out of `free_across`
+    /// and `free_along` pixels.
+    fn offsets(&self, free_across: f32, free_along: f32) -> (f32, f32) {
+        let across = (self.panel_room + ATTACH_GAP).min(free_across);
+        let inset = (self.margin + ATTACH_GAP).min(free_along);
+        let along = match self.section {
+            Section::Start => inset,
+            Section::Center => free_along / 2.0,
+            Section::End => free_along - inset,
+        };
+        (across, along)
+    }
 }
 
 impl Oumuamua {
@@ -136,13 +190,33 @@ impl Oumuamua {
         let (w, h) = self.grid.panel_size();
         let w = w.min(self.size.width - 32.0);
         let h = h.min(self.size.height - 32.0);
-        let x = ((self.size.width - w) / 2.0).max(0.0).floor() as i32;
-        let y = ((self.size.height - h) / 2.0).max(0.0).floor() as i32;
+        let free_w = (self.size.width - w).max(0.0);
+        let free_h = (self.size.height - h).max(0.0);
+        // left and top, from which the right and bottom follow
+        let (left, top) = match self.attach {
+            None => (free_w / 2.0, free_h / 2.0),
+            Some(a) => match a.anchor {
+                PanelAnchor::Top => {
+                    let (across, along) = a.offsets(free_h, free_w);
+                    (along, across)
+                }
+                PanelAnchor::Bottom => {
+                    let (across, along) = a.offsets(free_h, free_w);
+                    (along, free_h - across)
+                }
+                PanelAnchor::Left => a.offsets(free_w, free_h),
+                PanelAnchor::Right => {
+                    let (across, along) = a.offsets(free_w, free_h);
+                    (free_w - across, along)
+                }
+            },
+        };
+        let (left, top) = (left.floor(), top.floor());
         IcedMargin {
-            top: y,
-            bottom: y,
-            left: x,
-            right: x,
+            top: top as i32,
+            bottom: (free_h - top) as i32,
+            left: left as i32,
+            right: (free_w - left) as i32,
         }
     }
 
@@ -154,6 +228,17 @@ impl Oumuamua {
                     .last_hide
                     .is_none_or(|t| t.elapsed() > Duration::from_millis(150)) =>
             {
+                // where this panel's button opens the grid
+                self.attach = panel.as_deref().and_then(|name| {
+                    (self.config.position_for(name) == Position::Panel)
+                        .then(|| {
+                            oumuamua::panels::button_panels()
+                                .into_iter()
+                                .find(|p| p.config.name == name)
+                        })
+                        .flatten()
+                        .map(|p| Attach::new(&p))
+                });
                 self.opened_from = panel;
                 self.show()
             }
@@ -199,6 +284,13 @@ impl Oumuamua {
 
     fn show(&mut self) -> Task<Message> {
         self.state = State::WaitingToBeShown;
+        self.grid.set_mode(if self.attach.is_some() {
+            Position::Panel
+        } else {
+            Position::Centered
+        });
+        // attached: clear of panels that reserve their space, like a popup
+        let exclusive_zone = if self.attach.is_some() { 0 } else { -1 };
         self.grid.set_pixel_scale(self.pixel_scale());
         self.grid.reset();
         self.config.track_apps(
@@ -216,12 +308,12 @@ impl Oumuamua {
                 // together with the padding once the surface is open.
                 blur: Some(false),
             },
-            |_: &mut Oumuamua| SctkLayerSurfaceSettings {
+            move |_: &mut Oumuamua| SctkLayerSurfaceSettings {
                 id: SurfaceId::RESERVED,
                 layer: Layer::Overlay,
                 keyboard_interactivity: KeyboardInteractivity::Exclusive,
                 anchor: Anchor::all(),
-                exclusive_zone: -1,
+                exclusive_zone,
                 namespace: "oumuamua".into(),
                 size: Some((None, None)),
                 ..Default::default()
@@ -319,10 +411,15 @@ impl Oumuamua {
             Some(grid::Event::TogglePosition) => {
                 // the panel applet watches this setting and takes over;
                 // opened some other way, every panel's button does
+                let position = if self.attach.is_some() {
+                    Position::Centered
+                } else {
+                    Position::Panel
+                };
                 self.config.save_position(
                     self.helper.as_ref(),
                     self.opened_from.as_deref(),
-                    Position::Panel,
+                    position,
                 );
                 return self.hide();
             }
@@ -396,6 +493,7 @@ impl cosmic::Application for Oumuamua {
             keep_alive: None,
             opened_from: None,
             output_scales: HashMap::new(),
+            attach: None,
         };
         // the first launch is itself a request to open
         let task = match args.cmd {
@@ -517,20 +615,20 @@ impl cosmic::Application for Oumuamua {
         clippy::cast_precision_loss
     )] // pixel sizes
     fn view_window(&self, id: SurfaceId) -> Element<'_, Message> {
-        use cosmic::iced::widget::{column, stack};
+        use cosmic::iced::widget::{column, row, stack};
         use cosmic::widget::space;
         if self.keep_alive == Some(id) {
             return space::horizontal().into();
         }
         let pad = self.padding();
-        let w = (self.size.width - 2.0 * pad.left as f32).max(1.0);
-        let h = (self.size.height - 2.0 * pad.top as f32).max(1.0);
+        let w = (self.size.width - (pad.left + pad.right) as f32).max(1.0);
+        let h = (self.size.height - (pad.top + pad.bottom) as f32).max(1.0);
         let panel = container(self.grid.view().map(Message::Grid))
             .width(Length::Fixed(w))
             .height(Length::Fixed(h))
             .class(cosmic::theme::Container::custom(oumuamua::glass_style));
-        // The surface covers the whole output (it ignores panel exclusive
-        // zones), so the panel is placed at the exact center of the screen.
+        // The surface covers the whole output (centered, it ignores panel
+        // exclusive zones), and the panel is placed on it by the padding.
         // Clicking anywhere outside it closes the grid.
         stack![
             mouse_area(
@@ -541,9 +639,11 @@ impl cosmic::Application for Oumuamua {
             .on_press(Message::Hide),
             column![
                 space::vertical().height(Length::Fixed(pad.top as f32)),
-                mouse_area(panel).on_press(Message::Noop),
+                row![
+                    space::horizontal().width(Length::Fixed(pad.left as f32)),
+                    mouse_area(panel).on_press(Message::Noop),
+                ],
             ]
-            .align_x(cosmic::iced::Alignment::Center)
             .width(Length::Fill),
         ]
         .width(Length::Fill)

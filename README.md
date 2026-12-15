@@ -19,7 +19,7 @@ A frosted-glass application grid launcher for the [COSMIC™](https://system76.c
 This is a community project. It is not affiliated with or endorsed by System76.
 
 - **Always centered.** By default the grid opens in the exact middle of the screen, wherever the panel or dock is.
-- **Or attached to the panel.** The ⋮ menu in the search field turns it into a popup attached to its panel button, like a Start menu, and back again. With the button at the left of a bottom panel, it opens like the Windows 7 Start menu.
+- **Or attached to the panel.** The ⋮ menu in the search field moves it against the panel, next to its button, like a Start menu, and back again. Either way, you can start typing as soon as it opens. With the button at the left of a bottom panel, it opens like the Windows 7 Start menu.
 - **AppGrid-style layout.** A search field, category chips (Productivity & Finance, Utilities, Social, Creativity, Entertainment, Other), a row of recently used apps, and a scrolling grid of all apps. App names wrap onto two lines like Plasma's AppGrid.
 - **One search field for everything.** Typing searches your apps and open windows. Prefixes turn the field into other tools; type `?` to list them:
 
@@ -39,9 +39,8 @@ This is a community project. It is not affiliated with or endorsed by System76.
 - **New apps are marked.** Like Plasma's Kickoff, a newly installed app gets a green dot before its name, and so does the category chip it went to. The dot goes away when you open the app, or after 3 days. *Hide dots on new apps* in the ⋮ menu turns it off.
 - **Adjustable font size.** *Font size* in the ⋮ menu goes from 9 to 20, like the spin buttons in COSMIC Settings. Every text in the grid, the results and the menu follows, and the cells grow with it.
 - **Glass that follows your desktop settings.** The grid uses COSMIC's own Frosted glass settings (*Settings → Desktop → Appearance → Frosted glass*):
-  - The centered grid follows the **System interface** toggle.
-  - The panel popup follows the **Applets** toggle.
-  - Both use your blur strength and glass opacity, and update live when you change them.
+  - It follows the **System interface** toggle, centered or attached to the panel.
+  - It uses your blur strength and glass opacity, and updates live when you change them.
 - **Session and power options** in the ⋮ menu: Lock, Suspend, Log out, Restart and Shut down. Log out, Restart and Shut down ask for confirmation with COSMIC's own dialog.
 - **Fits every language.** The ⋮ menu and the category chips size themselves to the translated text, so nothing wraps, scrolls or gets cut off.
 - **Translated** into Brazilian Portuguese, Spanish, French and Esperanto, with an About page (⋮ → *About Oumuamua*) that links to this repository.
@@ -52,7 +51,7 @@ This is a community project. It is not affiliated with or endorsed by System76.
 
 | Binary | What it is |
 |---|---|
-| `cosmic-ext-oumuamua` | The centered launcher. It runs as a single instance: running it again toggles it open or closed. Bind it to a key in *Settings → Keyboard → Custom shortcuts*. |
+| `cosmic-ext-oumuamua` | The grid. It runs as a single instance: running it again toggles it open or closed. Bind it to a key in *Settings → Keyboard → Custom shortcuts*. |
 | `cosmic-ext-oumuamua-applet` | The panel button, listed as *Oumuamua* in *Settings → Desktop → Panel → Applets*. |
 
 Settings are stored with cosmic-config at `~/.config/cosmic/io.github.broly1.Oumuamua/v1/`:
