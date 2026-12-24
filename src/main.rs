@@ -91,7 +91,13 @@ impl CosmicFlags for Args {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
     Hidden,
+    /// The surface is being created. It has no padding yet, so a blur would
+    /// cover the whole screen.
     WaitingToBeShown,
+    /// The surface is open and its padding and blur are on their way. Still
+    /// drawn empty: a panel shown before its blur flickers, plainly so on
+    /// the more see-through Glassy and Custom styles.
+    Placed,
     Visible,
 }
 
@@ -100,9 +106,8 @@ enum Message {
     Grid(grid::Msg),
     Hide,
     Noop,
-    /// The compositor confirmed blur support (startup).
-    BlurEnabled,
-    ReapplyBlur,
+    /// The padding and blur have been sent: draw the panel.
+    Ready,
     Opened(Size, SurfaceId),
     Layer(wayland::LayerEvent, SurfaceId),
     /// An output appeared or changed, with its scale when known: recreate
@@ -352,10 +357,11 @@ impl Oumuamua {
             |app: &Oumuamua| LiveSettings {
                 padding: Some(app.padding()),
                 corners: Some(oumuamua::panel_corners(app.core.system_theme().cosmic())),
-                // Not None: libcosmic would blur the whole surface before the
-                // padding exists, flashing the entire screen. Blur is sent
-                // together with the padding once the surface is open.
-                blur: Some(false),
+                // No blur until the padding exists, or the entire screen
+                // would flash; it is sent together with the padding once the
+                // surface is open. From then on libcosmic reads this again on
+                // every theme change, and keeps or drops the blur by it.
+                blur: Some(matches!(app.state, State::Placed | State::Visible) && app.frosted()),
             },
             move |_: &mut Oumuamua| SctkLayerSurfaceSettings {
                 id: SurfaceId::RESERVED,
@@ -508,14 +514,6 @@ fn output_scale(info: &OutputInfo) -> Option<f32> {
         .then(|| (physical as f32 * 120.0 / logical as f32).round() / 120.0)
 }
 
-/// Re-apply our blur after libcosmic's own blur commands for this update.
-fn reapply_blur_later() -> Task<Message> {
-    Task::future(async {
-        tokio::time::sleep(Duration::from_millis(120)).await;
-        cosmic::Action::App(Message::ReapplyBlur)
-    })
-}
-
 impl cosmic::Application for Oumuamua {
     type Executor = cosmic::executor::Default;
     type Flags = Args;
@@ -587,23 +585,22 @@ impl cosmic::Application for Oumuamua {
                 return self.hide();
             }
             Message::Hide => return self.hide(),
-            // libcosmic answers this event by disabling blur on surfaces that
-            // opted out of its auto blur (ours); re-apply ours after it.
-            Message::BlurEnabled => return reapply_blur_later(),
-            Message::ReapplyBlur if self.state == State::Visible => {
-                return Self::blur_task(self.frosted());
+            Message::Ready if self.state == State::Placed => {
+                self.state = State::Visible;
+                // the search field exists from now on
+                return text_input::focus(SEARCH_ID.clone());
             }
             Message::Opened(size, id) if id == SurfaceId::RESERVED => {
                 if self.state == State::WaitingToBeShown {
-                    self.state = State::Visible;
+                    self.state = State::Placed;
                 }
                 self.size = size;
-                // padding and blur go out together so they land in the same commit
-                return Task::batch([
-                    set_padding::<()>(SurfaceId::RESERVED, self.padding()).discard(),
-                    Self::blur_task(self.frosted()),
-                    text_input::focus(SEARCH_ID.clone()),
-                ]);
+                // Chained, so the panel is only drawn once both are sent, and
+                // its first frame is committed together with them.
+                return set_padding::<()>(SurfaceId::RESERVED, self.padding())
+                    .discard()
+                    .chain(Self::blur_task(self.frosted()))
+                    .chain(cosmic::task::message(Message::Ready));
             }
             Message::Layer(wayland::LayerEvent::Done, id) if self.keep_alive == Some(id) => {
                 self.keep_alive = None;
@@ -625,7 +622,7 @@ impl cosmic::Application for Oumuamua {
                 }
                 _ => {}
             },
-            Message::Noop | Message::ReapplyBlur | Message::Opened(..) | Message::Layer(..) => {}
+            Message::Noop | Message::Ready | Message::Opened(..) | Message::Layer(..) => {}
             Message::Config(config) => {
                 self.config = config;
                 self.grid.apply_config(&self.config);
@@ -635,21 +632,6 @@ impl cosmic::Application for Oumuamua {
             }
         }
         Task::none()
-    }
-
-    /// Theme or Frosted glass setting changed: follow it live. libcosmic
-    /// sends its own (disabling) blur commands for our surface right after
-    /// this hook, so ours is re-applied once those have run.
-    fn system_theme_update(
-        &mut self,
-        _keys: &[&'static str],
-        _theme: &cosmic::cosmic_theme::Theme,
-    ) -> Task<Message> {
-        if self.state == State::Visible {
-            reapply_blur_later()
-        } else {
-            Task::none()
-        }
     }
 
     fn dbus_activation(&mut self, msg: dbus_activation::Message) -> Task<Message> {
@@ -679,7 +661,7 @@ impl cosmic::Application for Oumuamua {
     fn view_window(&self, id: SurfaceId) -> Element<'_, Message> {
         use cosmic::iced::widget::{column, row, stack};
         use cosmic::widget::space;
-        if self.keep_alive == Some(id) {
+        if self.keep_alive == Some(id) || self.state != State::Visible {
             return space::horizontal().into();
         }
         let pad = self.padding();
@@ -730,9 +712,6 @@ impl cosmic::Application for Oumuamua {
                     }
                     wayland::OutputEvent::Removed => Message::OutputRemoved(output),
                 }),
-                cosmic::iced::Event::PlatformSpecific(PlatformSpecific::Wayland(
-                    wayland::Event::BlurEnabled,
-                )) => Some(Message::BlurEnabled),
                 cosmic::iced::Event::Window(WindowEvent::Opened { size, .. }) => {
                     Some(Message::Opened(size, id))
                 }
